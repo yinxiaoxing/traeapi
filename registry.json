@@ -1,15 +1,19 @@
 {
+  "schemaVersion": 1,
   "version": 1,
   "plugins": [
     {
       "package": "traeapi",
       "name": "TraeAPI",
-      "kind": "provider",
       "community": true,
       "summary": {
         "zh": "自建 Trae 账号接入、模型同步、每日签到与积分到期视图",
         "en": "Trae accounts with model sync, daily check-in and credit expiry view"
-      }
+      },
+      "providers": [
+        "traeapi"
+      ],
+      "icon": "trae"
     }
   ]
 }
