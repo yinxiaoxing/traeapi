@@ -52,6 +52,22 @@ https://github.com/yinxiaoxing/traeapi
 > 每个账号是独立会话。请不要让两个程序（例如本插件和 TraeWork2API）共用同一个 refreshToken ——
 > Trae 每次换票都会轮换 refreshToken，共用必然导致其中一个报 `20101`。
 
+## 面板 UI 增强（panel-ext）
+
+插件只提供数据，下面三项是**面板前端**行为，随镜像升级容易丢。`panel-ext/` 用独立脚本补回来，不依赖 minified chunk 哈希：
+
+| 功能 | 说明 |
+| --- | --- |
+| 总积分卡片可点击 | 点分组行「可用合计」弹浮层：组内每个账号的可用、7 天内到期积分、逐条积分到期时间 |
+| 即将过期合计 | 分组行补 `即将过期 xxx`；该组账号行没渲染（`本页 0 个`）也会主动查一次 usage 补上 |
+| 分组排序 | 工具栏「分组与排序」旁下拉：默认 / 积分 ↓ / 即将过期 ↓，选择记在 localStorage |
+
+```bash
+sh panel-ext/apply.sh      # 容器名默认 agent2api，可用 CT=xxx 覆盖
+```
+
+面板镜像升级（容器重建）后重跑一次即可。详见 [panel-ext/README.md](./panel-ext/README.md)。
+
 ## 更新流程（重要）
 
 每次发布都必须同时做这三件事：
