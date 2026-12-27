@@ -91,8 +91,8 @@ function applyResult(cred, json) {
       err.proof = true
       throw err
     }
-    const hint = /201/.test(String(code)) ? "（refreshToken 已失效或被轮换，请在面板重新登录该账号）" : ""
-    throw new Error("换票失败：" + String(code) + " " + String(msg).slice(0, 160) + hint)
+    if (/201/.test(String(code))) throw new Error("需重新登录：refreshToken 已失效或被轮换（" + String(code) + "），请在面板重新登录该账号")
+    throw new Error("换票失败：" + String(code) + " " + String(msg).slice(0, 160))
   }
   let exp = Number(res.TokenExpireAt ?? res.tokenExpireAt ?? 0)
   if (exp > 1e12) exp = Math.floor(exp / 1000)
