@@ -1,4 +1,4 @@
-import { AGENT, CLIENT_ID, ID, catalog, initialModels } from "./catalog.mjs"
+import { AGENT, CLIENT_ID, IDE_VERSION, DEVICE_BRAND, ID, catalog, initialModels } from "./catalog.mjs"
 import { accessToken } from "./token.mjs"
 import { chatStream, toOpenAI } from "./agentv3.mjs"
 import { fetchModels, cachedModels } from "./models.mjs"
@@ -48,8 +48,8 @@ export function createProvider(fetchImpl) {
       redirect: "0", login_trace_id: hex(8), auth_callback_url: CB,
       machine_id: ident.machine, device_id: ident.device,
       x_device_id: ident.device, x_machine_id: ident.machine,
-      x_device_brand: "PC", x_device_type: "PC", x_os_version: "1.0",
-      x_app_version: "3.4.44", x_app_type: "stable",
+      x_device_brand: DEVICE_BRAND, x_device_type: "windows", x_os_version: "Windows 10 Pro",
+      x_env: "", x_app_version: IDE_VERSION, x_app_type: "stable", hide_saas_login: "false",
     })
     return "https://www.trae.cn/authorization?" + q.toString()
   }
@@ -71,7 +71,17 @@ export function createProvider(fetchImpl) {
       if (jwt) { try { const o = JSON.parse(jwt); rt = o.RefreshToken || ""; uid = uid || String(o.UserID || "") } catch { /* 忽略 */ } }
     }
     if (!rt) throw new Error("回调地址中没有 refreshToken/data 参数")
-    return { rt, uid, ...ident }
+    let at = "", exp = 0
+    const jwtRaw = p.get("userJwt") || p.get("user_jwt") || ""
+    if (jwtRaw && jwtRaw.split(".").length === 3) {
+      at = jwtRaw
+      try {
+        const part = jwtRaw.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")
+        const pl = JSON.parse(Buffer.from(part, "base64").toString("utf8"))
+        exp = Number(pl.exp || 0) * 1000
+      } catch { /* ignore */ }
+    }
+    return { rt, uid, at, exp, ...ident }
   }
 
   async function complete(resolveCred, request) {
@@ -178,7 +188,14 @@ export function createProvider(fetchImpl) {
               async callback(code) {
                 try {
                   const cred = parseCallback(code, ident)
-                  await accessToken(cred, fetchImpl)
+                  try {
+                    await accessToken(cred, fetchImpl)
+                  } catch (e) {
+                    // 换票失败不阻断登录：有 userJwt 或 refreshToken 就先把账号收下
+                    if (!(cred.at && Number(cred.exp || 0) > Date.now() + 60000) && !(e.stale && cred.rt)) {
+                      return { type: "failed", error: e.message || "授权失败" }
+                    }
+                  }
                   return { type: "success", key: JSON.stringify(cred) }
                 } catch (e) {
                   return { type: "failed", error: e.message || "授权失败" }

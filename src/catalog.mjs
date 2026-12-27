@@ -3,7 +3,13 @@ export const BASE = "https://trae-api-cn.mchost.guru"
 export const AGENT = "https://api5-normal.mchost.guru"
 // 官方 Trae CN 用的就是 api.trae.cn（不是 .com.cn）；.com.cn 是另一套入口
 export const OAUTH = "https://api.trae.cn"
-export const CLIENT_ID = "en1oxy7wnw8j9n"
+export const CLIENT_ID = "ono9krqynydwx5"
+export const IDE_VERSION = "3.3.65"
+export const DEVICE_BRAND = "ASUS TUF Gaming A15 FA507RM_FA507RM"
+export const CLIENT_IDS = [
+  { client: "ono9krqynydwx5", platform: "IDE_PC", version: "3.3.99" },
+  { client: "en1oxy7wnw8j9n", platform: "SOLO_PC", version: "0.1.64" },
+]
 export const UA = "TraeClient/TTNet"
 
 // 冷启动兜底列表（真实列表由 models.mjs 的 batch_get_detail_param 拉取，约 61 个含 Max）

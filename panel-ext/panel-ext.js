@@ -4,7 +4,7 @@
   var W = window;
   if (W.__panExtLoaded) return;
   W.__panExtLoaded = true;
-  W.__panExtVersion = "v6";
+  W.__panExtVersion = "v8";
 
   var SORT_KEY = "panext.sort";
   var POP_ID = "panext-pop";
@@ -337,17 +337,58 @@
 
   /* ---------- 账号行：卡片上直接显示即将过期积分 ---------- */
   var ROW_CACHE = {};
+  var ACCT_MAP = null, ACCT_MAP_AT = 0;
   var soonBusy = false;
+
+  async function accountMap() {
+    var now = Date.now();
+    if (ACCT_MAP && now - ACCT_MAP_AT < 120000) return ACCT_MAP;
+    var map = { byId: {}, byName: {} };
+    try {
+      var j = await getJSON("/api/accounts");
+      var list = (j.data && j.data.accounts) || [];
+      for (var i = 0; i < list.length; i++) {
+        var a = list[i];
+        if (!a || !a.id) continue;
+        map.byId[a.id] = a;
+        var names = [a.name, a.displayName, a.email, a.nickname, a.uid];
+        for (var k = 0; k < names.length; k++) {
+          var nm = names[k] ? String(names[k]).trim() : "";
+          if (nm) map.byName[nm] = a;
+        }
+      }
+      ACCT_MAP = map; ACCT_MAP_AT = now;
+    } catch (e) { return map; }
+    return map;
+  }
+  function rowOf(el) {
+    return el.closest ? (el.closest("[data-id]") || el.closest("tr")) : null;
+  }
+  function rowIdOf(pill) {
+    var row = rowOf(pill);
+    if (!row) return "";
+    var id = row.getAttribute("data-id") || "";
+    if (id) return id;
+    // 没有 data-id 时按账号名匹配
+    var txt = (row.textContent || "").replace(/\s+/g, " ").trim();
+    if (!txt || !ACCT_MAP) return "";
+    for (var nm in ACCT_MAP.byName) {
+      if (nm && txt.indexOf(nm) >= 0) return ACCT_MAP.byName[nm].id;
+    }
+    return "";
+  }
+  var PILL_SEL = ".uq-pill-main,.uq-pool-main,.usage-toggle,.usage-pool-line";
   async function decorateSoon() {
     if (soonBusy) return;
-    var all = document.querySelectorAll("tr[data-id] .uq-pill-main");
+    var all = document.querySelectorAll(PILL_SEL);
+    if (!all.length) return;
+    await accountMap();
     var batch = [];
-    for (var i = 0; i < all.length && batch.length < 8; i++) {
+    for (var i = 0; i < all.length && batch.length < 10; i++) {
       var p = all[i];
-      if (p.tagName === "BUTTON" || p.closest("button")) continue;
-      if (p.hasAttribute("aria-haspopup") || p.hasAttribute("data-slot")) continue;
+      if (!rowOf(p)) continue;
       if (p.querySelector(".panext-soon")) continue;
-      if (!p.closest("tr[data-id]")) continue;
+      if (p.querySelector(".usage-pool-soon,.uq-pill-soon")) continue; // 面板原生已显示
       batch.push(p);
     }
     if (!batch.length) return;
@@ -355,13 +396,12 @@
     var now = Date.now(), horizon = now + 7 * 864e5;
     try {
       await Promise.all(batch.map(async function (p) {
-        var row = p.closest("tr[data-id]");
-        var id = row && row.getAttribute("data-id");
+        var id = rowIdOf(p);
         if (!id) return;
         var c = ROW_CACHE[id];
         if (!c || now - c.at > 300000) {
           try {
-            var u = await (await fetch("/api/accounts/usage?id=" + encodeURIComponent(id), { credentials: "include" })).json();
+            var u = await getJSON("/api/accounts/usage?id=" + encodeURIComponent(id));
             var us = (((u.data || {}).results || [])[0] || {}).usage || {};
             var soon = (Array.isArray(us.credits) ? us.credits : []).filter(function (x) {
               var e = Number(x.expireAt);
@@ -381,13 +421,55 @@
     } finally { soonBusy = false; }
   }
 
+  /* ---------- 让面板把 traeapi 账号渲染成原生「积分明细」富卡片 ---------- */
+  // 面板只在 providerFeatures[id].creditDetail 为真时才渲染 button.uq-pool-main（原生 popover）；
+  // 服务器给脚本插件的默认值是 false，这里在客户端补上，并触发一次账号表重绘。
+  var FEAT_KEYS = { usage: true, creditDetail: true };
+  var featAt = 0;
+  function patchFeatures() {
+    var app = W.wbApp;
+    if (!app || typeof app.getState !== "function") return false;
+    var st = app.getState();
+    if (!st) return false;
+    var af = st.accountFeatures || {};
+    var out = {}, changed = false, hitTrae = false;
+    for (var k in af) {
+      if (!Object.prototype.hasOwnProperty.call(af, k)) continue;
+      var v = af[k] || {};
+      if (/trae/i.test(k)) {
+        hitTrae = true;
+        var nv = {};
+        for (var kk in v) nv[kk] = v[kk];
+        for (var fk in FEAT_KEYS) nv[fk] = FEAT_KEYS[fk];
+        out[k] = nv;
+        if (JSON.stringify(v) !== JSON.stringify(nv)) changed = true;
+      } else out[k] = v;
+    }
+    if (!hitTrae) return false;
+    if (!changed) return true;
+    try {
+      if (typeof app.applyAccounts === "function" && st.accounts && Array.isArray(st.accounts.accounts)) {
+        var snap = {};
+        for (var sk in st.accounts) snap[sk] = st.accounts[sk];
+        snap.accountFeatures = out;
+        app.applyAccounts(snap, false);
+      } else {
+        st.accountFeatures = out;
+      }
+      if (W.wbAccountsView && typeof W.wbAccountsView.render === "function") W.wbAccountsView.render();
+      featAt = Date.now();
+      LOG.push("features patched " + Object.keys(out).filter(function (x) { return /trae/i.test(x); }).join(","));
+    } catch (err) { return false; }
+    return true;
+  }
+
   /* ---------- 事件 ---------- */
   function pillHit(e) {
-    var pill = e.target.closest && e.target.closest(".uq-pill-main");
+    var pill = e.target.closest && e.target.closest(".uq-pill-main,.uq-pool-main,.usage-toggle,.usage-pool-line");
     if (!pill) return null;
     if (pill.tagName === "BUTTON" || pill.closest("button")) return null; // 原生富卡片自带明细弹层
     if (pill.hasAttribute("aria-haspopup") || pill.hasAttribute("data-slot") || pill.hasAttribute("aria-expanded")) return null;
-    var row = pill.closest("tr[data-id]") || pill.closest("tr");
+    var row = pill.closest("[data-id]") || pill.closest("tr");
     if (!row) return null;
     var id = row.getAttribute("data-id") || "";
     var txt = "";
@@ -399,7 +481,7 @@
     return { id: id, label: txt };
   }
   function decoratePills() {
-    var list = document.querySelectorAll(".uq-pill-main");
+    var list = document.querySelectorAll(".uq-pill-main,.uq-pool-main");
     for (var i = 0; i < list.length; i++) {
       var p = list[i];
       if (p.tagName === "BUTTON" || p.closest("button")) continue;
@@ -458,13 +540,13 @@
   var timer = null;
   var mo = new MutationObserver(function () {
     clearTimeout(timer);
-    timer = setTimeout(function () { ensureToolbar(); applySort(); decoratePills(); decorateSoon(); }, 260);
+    timer = setTimeout(function () { patchFeatures(); ensureToolbar(); applySort(); decoratePills(); decorateSoon(); }, 260);
   });
   function badge() {
     if (document.getElementById("panext-badge")) return;
     var b = document.createElement("div");
     b.id = "panext-badge";
-    b.textContent = "EXT v6";
+    b.textContent = "EXT v8";
     b.title = "panel-ext 已加载：组额度明细 / 即将过期合计 / 分组排序";
     b.style.cssText = "position:fixed;right:10px;bottom:10px;z-index:70;padding:2px 7px;border-radius:999px;font-size:11px;letter-spacing:.5px;" +
       "background:rgba(20,20,24,.85);color:#8ad;border:1px solid rgba(120,170,220,.45);cursor:default;user-select:none";
@@ -476,10 +558,10 @@
     applySort();
     decoratePills();
     mo.observe(document.body, { childList: true, subtree: true });
-    setTimeout(function () { try { fillSoon(); decorateSoon(); } catch (e) {} }, 1500);
+    setTimeout(function () { try { patchFeatures(); fillSoon(); decorateSoon(); } catch (e) {} }, 1200);
     // 用量是异步回填的，数值变化不一定触发 childList，定时兜底重排
-    setInterval(function () { try { ensureToolbar(); applySort(); decoratePills(); decorateSoon(); fillSoon(); } catch (e) {} }, 2000);
-    W.__panext = { fillSoon: fillSoon, applySort: applySort, cache: SOON_CACHE, bodies: groupBodies, log: LOG, decorateSoon: decorateSoon };
+    setInterval(function () { try { patchFeatures(); ensureToolbar(); applySort(); decoratePills(); decorateSoon(); fillSoon(); } catch (e) {} }, 2000);
+    W.__panext = { patchFeatures: patchFeatures, fillSoon: fillSoon, applySort: applySort, cache: SOON_CACHE, bodies: groupBodies, log: LOG, decorateSoon: decorateSoon };
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();

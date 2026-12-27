@@ -1,9 +1,9 @@
-{
+﻿{
   "name": "traeapi",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "type": "module",
   "main": "index.mjs",
-  "description": "Trae 账号接入 agent2api 的原生脚本插件（模型/对话/余额/签到）",
+  "description": "Trae 璐﹀彿鎺ュ叆 agent2api 鐨勫師鐢熻剼鏈彃浠讹紙妯″瀷/瀵硅瘽/浣欓/绛惧埌锛?,
   "homepage": "https://github.com/yinxiaoxing/traeapi#readme",
   "repository": {
     "type": "git",
@@ -12,7 +12,7 @@
   "magpie": {
     "name": "TraeAPI",
     "summary": {
-      "zh": "Trae SOLO 官方协议直连（自实现，无需中转）",
+      "zh": "Trae SOLO 瀹樻柟鍗忚鐩磋繛锛堣嚜瀹炵幇锛屾棤闇€涓浆锛?,
       "en": "Native Trae SOLO protocol provider"
     },
     "providers": [
@@ -20,3 +20,4 @@
     ]
   }
 }
+

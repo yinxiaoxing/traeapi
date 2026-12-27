@@ -2,6 +2,24 @@
 
 格式：每次发布在**顶部**新增一节，写明版本号、日期、变更内容；发版时必须同时提升 `package.json` 的 `version`。
 
+## 0.1.25 — 2026-12-28
+
+### 1. 添加账号 20101（第二次修复，对齐官方插件的换票实现）
+- 官方 `deviceExchange.as` 是**两个身份**：`{ ono9krqynydwx5, IDE_PC, 3.3.99 }` 和 `{ en1oxy7wnw8j9n, SOLO_PC, 0.1.64 }`，同一个 refreshToken 依次试，谁绑定的就由谁通过。之前只用了 SOLO 身份，IDE 登录拿到的票一律回 20101。
+- 登录 URL 对齐官方 `trae-cn`：`client_id=ono9krqynydwx5`、`x_device_brand=ASUS TUF Gaming A15 FA507RM_FA507RM`、`x_device_type=windows`、`x_os_version=Windows 10 Pro`、`x_app_version=3.3.65`、`x_env=`、`hide_saas_login=false`，`auth_from=solo` / `login_channel=native_ide`。
+- 回调里的 `userJwt`（Cloud-IDE 令牌）现在原样存为 `at`（带 exp）。换票失败不再直接判「添加失败」：有 `userJwt` 或 refreshToken 就先把账号收下，后续调用先用它、之后再重试换票。
+- 仍然不回落 `/cloudide/` 旧接口（那是 20101 的来源）。
+
+### 2. 面板卡片（总积分不可点 / 即将过期）
+- 根因：`/app/ui/*.html` 里**从来没有**注入过 `panel-ext.js`——之前只把文件放进容器，页面没有引用，所以 v6 的两项都没生效。
+- 现在 `index.html` / `m.html` 已引入 `panel-ext.js?v=8`，右下角徽标 `EXT v8`；页面加载后 2 秒内把 `accountFeatures['traeapi-plugin'].creditDetail` 置真并重绘，面板就会渲染**原生** `button.uq-pool-main` + 原生积分明细 popover（trae9 那种），`即将过期 X` 小字由扩展补在卡片里。
+- 另把 `accounts-domain-*.js` 的 `creditDetail / creditExpiry` 判定对 `traeapi*` 放行作静态兜底；原文件备份在 `/data/panel-ext-backup/`。
+- `decorateSoon` 同时支持 `button` 和 `div` 两种卡片；行上取不到 `data-id` 时按账号名匹配 `/api/accounts`。
+
+### 3. 说明
+- 面板已重启以加载新插件代码。
+- 浏览器强刷（Ctrl+Shift+R）或 DevTools → Application → Clear site data 后再打开面板，旧 chunk 是 `immutable` 缓存。
+
 ## 0.1.24 — 2026-12-27
 
 ### 1. 模型数量 12 → 61（对齐官方插件）
