@@ -1,4 +1,4 @@
-﻿#!/bin/sh
+#!/bin/sh
 set -e
 docker cp "$(dirname "$0")/panel-ext.js" agent2api:/app/ui/panel-ext.js
 docker exec agent2api sh -lc '
