@@ -4,6 +4,7 @@
   var W = window;
   if (W.__panExtLoaded) return;
   W.__panExtLoaded = true;
+  W.__panExtVersion = "v3";
 
   var SORT_KEY = "panext.sort";
   var POP_ID = "panext-pop";
@@ -143,14 +144,7 @@
   }
 
   /* ---------- 工具栏注入 ---------- */
-  function ensureToolbar() {
-    if (document.getElementById("panext-sort")) return;
-    var btn = null;
-    var all = document.querySelectorAll("button");
-    for (var i = 0; i < all.length; i++) {
-      if ((all[i].innerText || "").trim().indexOf("分组与排序") >= 0) { btn = all[i]; break; }
-    }
-    if (!btn || !btn.parentElement) return;
+  function makeSelect() {
     var sel = document.createElement("select");
     sel.id = "panext-sort";
     sel.title = "按余额或即将过期排序分组（本地记住）";
@@ -165,7 +159,33 @@
       localStorage.setItem(SORT_KEY, sel.value);
       applySort();
     });
-    btn.parentElement.insertBefore(sel, btn.nextSibling);
+    return sel;
+  }
+  function ensureToolbar() {
+    var sel = document.getElementById("panext-sort");
+    var btn = null;
+    var all = document.querySelectorAll("button");
+    for (var i = 0; i < all.length; i++) {
+      if ((all[i].innerText || "").trim().indexOf("分组与排序") >= 0) { btn = all[i]; break; }
+    }
+    if (btn && btn.parentElement) {
+      var bar = document.getElementById("panext-bar");
+      if (bar) bar.remove();
+      if (!sel) btn.parentElement.insertBefore(makeSelect(), btn.nextSibling);
+      else if (sel.parentElement !== btn.parentElement) btn.parentElement.insertBefore(sel, btn.nextSibling);
+      return;
+    }
+    // 找不到工具栏按钮时兜底：右上角浮动
+    if (sel && sel.parentElement && sel.parentElement.id === "panext-bar") return;
+    var wrap = document.getElementById("panext-bar");
+    if (!wrap) {
+      wrap = document.createElement("div");
+      wrap.id = "panext-bar";
+      wrap.style.cssText = "position:fixed;top:10px;right:10px;z-index:60;display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:9px;background:rgba(20,20,24,.88);border:1px solid var(--hairline,#33343a)";
+      document.body.appendChild(wrap);
+    }
+    if (sel && sel.parentElement !== wrap) wrap.appendChild(sel);
+    else if (!sel) wrap.appendChild(makeSelect());
   }
 
   /* ---------- 组额度明细 ---------- */
@@ -236,6 +256,9 @@
   }
 
   /* ---------- 事件 ---------- */
+  document.addEventListener("pointerdown", function (e) {
+    if (e.target.closest && e.target.closest(".grp-balance")) e.stopPropagation();
+  }, true);
   document.addEventListener("click", function (e) {
     if (e.target.closest && e.target.closest("[data-panext-close]")) { e.preventDefault(); closePop(); return; }
     var bal = e.target.closest && e.target.closest(".grp-balance");
@@ -257,7 +280,18 @@
     clearTimeout(timer);
     timer = setTimeout(function () { ensureToolbar(); applySort(); }, 260);
   });
+  function badge() {
+    if (document.getElementById("panext-badge")) return;
+    var b = document.createElement("div");
+    b.id = "panext-badge";
+    b.textContent = "EXT";
+    b.title = "panel-ext 已加载：组额度明细 / 即将过期合计 / 分组排序";
+    b.style.cssText = "position:fixed;right:10px;bottom:10px;z-index:70;padding:2px 7px;border-radius:999px;font-size:11px;letter-spacing:.5px;" +
+      "background:rgba(20,20,24,.85);color:#8ad;border:1px solid rgba(120,170,220,.45);cursor:default;user-select:none";
+    document.body.appendChild(b);
+  }
   function boot() {
+    badge();
     ensureToolbar();
     applySort();
     mo.observe(document.body, { childList: true, subtree: true });
