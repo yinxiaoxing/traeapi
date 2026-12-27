@@ -1,8 +1,14 @@
 {
   "name": "traeapi",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "type": "module",
   "main": "index.mjs",
+  "description": "Trae 账号接入 agent2api 的原生脚本插件（模型/对话/余额/签到）",
+  "homepage": "https://github.com/yinxiaoxing/traeapi#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yinxiaoxing/traeapi.git"
+  },
   "magpie": {
     "name": "TraeAPI",
     "summary": {
