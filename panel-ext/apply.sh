@@ -1,13 +1,11 @@
 #!/bin/sh
-# 面板 UI 增强（组额度明细 / 即将过期合计 / 分组排序）一键注入
-# 用法：在仓库根目录执行  sh panel-ext/apply.sh
 set -e
-DIR=$(cd "$(dirname "$0")" && pwd)
-CT=${CT:-agent2api}
-
-docker cp "$DIR/panel-ext.js" "$CT:/app/ui/panel-ext.js"
-docker exec "$CT" sh -lc '
-cp -a /app/ui/app.js /app/ui/app.js.bak-panext-$(date +%H%M%S) 2>/dev/null || true
-grep -q "panel-ext.js" /app/ui/app.js || printf "\nimport(\"/panel-ext.js\").catch(()=>{});\n" >> /app/ui/app.js
+docker cp "$(dirname "$0")/panel-ext.js" agent2api:/app/ui/panel-ext.js
+docker exec agent2api sh -lc '
+for f in /app/ui/*.html; do
+  grep -q "panel-ext" "$f" || sed -i "s#</body>#<script src=\"/panel-ext.js?v=5\" defer></script></body>#" "$f"
+  sed -i -E "s#src=\"/panel-ext\.js(\?v=[0-9]+)?\"#src=\"/panel-ext.js?v=5\"#g" "$f"
+done
+grep -o "panel-ext.js[^\"]*" /app/ui/*.html
+wc -c /app/ui/panel-ext.js
 '
-echo "panel-ext applied -> 浏览器 Ctrl+F5 刷新即可"

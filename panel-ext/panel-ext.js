@@ -4,7 +4,7 @@
   var W = window;
   if (W.__panExtLoaded) return;
   W.__panExtLoaded = true;
-  W.__panExtVersion = "v4";
+  W.__panExtVersion = "v5";
 
   var SORT_KEY = "panext.sort";
   var POP_ID = "panext-pop";
@@ -197,6 +197,21 @@
     var el = document.getElementById(POP_ID);
     if (el) el.innerHTML = html;
   }
+  function place(box, cx, cy) {
+    box.__cx = cx; box.__cy = cy;
+    box.style.left = "0px";
+    box.style.top = "0px";
+    var w = box.offsetWidth || 460;
+    var h = Math.min(box.scrollHeight || 240, Math.round(innerHeight * 0.7));
+    var left = Math.min(Math.max(8, cx + 12), Math.max(8, innerWidth - w - 8));
+    var top = cy + 12;
+    if (top + h > innerHeight - 8) top = Math.max(8, cy - h - 12);
+    box.style.left = left + "px";
+    box.style.top = top + "px";
+  }
+  function replace(box) {
+    if (box && box.__cx != null) place(box, box.__cx, box.__cy);
+  }
   function shell(title, sub) {
     return '<div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--hairline,#33343a)">' +
       '<b style="font-size:13px">' + title + '</b>' +
@@ -210,11 +225,9 @@
     box.id = POP_ID;
     box.style.cssText = "position:fixed;z-index:80;width:460px;max-height:70vh;overflow:auto;background:var(--surface,#1b1b1f);color:inherit;" +
       "border:1px solid var(--hairline,#33343a);border-radius:10px;box-shadow:0 12px 34px rgba(0,0,0,.45);font-size:12px";
-    var x = ev.clientX + 12, y = ev.clientY + 12;
-    box.style.left = Math.max(8, Math.min(x, innerWidth - 476)) + "px";
-    box.style.top = Math.max(8, Math.min(y, innerHeight - 240)) + "px";
     box.innerHTML = shell("总积分明细", "加载中…");
     document.body.appendChild(box);
+    place(box, ev.clientX || 240, ev.clientY || 200);
 
     var tb = document.querySelector('tbody.acct-group[data-provider="' + provider + '"]');
     var name = tb ? (tb.querySelector(".grp-name") || {}).textContent || provider : provider;
@@ -253,9 +266,95 @@
         }).join("") + "</div>" : "") + "</div>";
     });
     setBody(shell(name, "总积分 " + money(totalAvail) + " · 7 天过期 " + money(totalSoon)) + (html || '<div style="padding:12px">无账号</div>'));
+    replace(box);
+  }
+
+  /* ---------- 单账号积分明细（卡片可点） ---------- */
+  async function openAccount(accountId, label, ev) {
+    closePop();
+    var box = document.createElement("div");
+    box.id = POP_ID;
+    box.style.cssText = "position:fixed;z-index:80;width:460px;max-height:70vh;overflow:auto;background:var(--surface,#1b1b1f);color:inherit;" +
+      "border:1px solid var(--hairline,#33343a);border-radius:10px;box-shadow:0 12px 34px rgba(0,0,0,.45);font-size:12px";
+    box.innerHTML = shell("积分明细", label || "加载中…");
+    document.body.appendChild(box);
+    place(box, ev.clientX || 240, ev.clientY || 200);
+
+    var acc = null;
+    try {
+      var j = await (await fetch("/api/accounts", { credentials: "include" })).json();
+      var all = (j.data && j.data.accounts) || [];
+      acc = all.filter(function (a) { return a.id === accountId; })[0] || null;
+      if (!acc && label) acc = all.filter(function (a) { return (a.name || "") === label; })[0] || null;
+    } catch (e) {}
+    var id = acc ? acc.id : accountId;
+    var name = (acc && (acc.name || acc.displayName)) || label || String(id).slice(-8);
+    var us = {};
+    try {
+      var u = await (await fetch("/api/accounts/usage?id=" + encodeURIComponent(id), { credentials: "include" })).json();
+      us = (((u.data || {}).results || [])[0] || {}).usage || {};
+    } catch (e) {}
+
+    var now = Date.now(), horizon = now + 7 * 864e5;
+    var credits = (Array.isArray(us.credits) ? us.credits : []).filter(function (c) { return c && Number(c.remain) > 0; });
+    var total = Number(us.available);
+    if (!isFinite(total)) total = credits.reduce(function (s, c) { return s + Number(c.remain || 0); }, 0);
+    var soon = credits.filter(function (c) { var e = Number(c.expireAt); return e > now && e <= horizon; })
+      .reduce(function (s, c) { return s + Number(c.remain || 0); }, 0);
+    var sub = us.subscription || {};
+    var plan = sub.planName || sub.plan || sub.name || "";
+    var status = sub.status || (sub.active === true ? "生效" : "");
+    var exp = Number(sub.expiresAt || sub.expireAt || 0);
+
+    var html = '<div style="padding:10px 12px;border-bottom:1px solid var(--hairline,#2a2b31)">' +
+      '<div style="display:flex;gap:10px;align-items:baseline"><span style="opacity:.7">总积分</span><b style="font-size:15px">' + money(total) + '</b>' +
+      '<span style="flex:1"></span><span style="opacity:.7">7 天过期</span><b style="font-size:15px;color:' + (soon > 0 ? "#f0a53f" : "inherit") + '">' + money(soon) + '</b></div>' +
+      (plan || exp ? '<div style="margin-top:4px;opacity:.65">' + [plan ? "套餐 " + plan : "", status ? "状态 " + status : "", exp > 0 ? "到期 " + dayText(exp) : ""].filter(Boolean).join(" · ") + '</div>' : "") +
+      '</div>';
+    if (!credits.length) html += '<div style="padding:12px;opacity:.7">暂无积分明细</div>';
+    else html += '<div style="padding:6px 12px 10px">' + credits.sort(function (a, b) { return Number(a.expireAt || 0) - Number(b.expireAt || 0); }).map(function (c) {
+      var e = Number(c.expireAt) || 0, near = e > now && e <= horizon;
+      return '<div style="display:flex;gap:8px;padding:3px 0;border-top:1px dashed rgba(255,255,255,.06)">' +
+        '<span style="flex:1;opacity:.85">' + (c.name || "积分") + '</span>' +
+        '<span>' + money(Number(c.remain)) + '</span>' +
+        '<span style="width:96px;text-align:right;' + (near ? "color:#f0a53f" : "opacity:.6") + '">' + (e ? dayText(e) : "永久") + '</span></div>';
+    }).join("") + '</div>';
+    setBody(shell("积分明细", name + " · 总积分 " + money(total) + " · 7 天过期 " + money(soon)) + html);
+    replace(box);
   }
 
   /* ---------- 事件 ---------- */
+  function pillHit(e) {
+    var pill = e.target.closest && e.target.closest(".uq-pill-main");
+    if (!pill) return null;
+    if (pill.tagName === "BUTTON" || pill.closest("button")) return null; // 原生富卡片自带明细弹层
+    if (pill.hasAttribute("aria-haspopup") || pill.hasAttribute("data-slot") || pill.hasAttribute("aria-expanded")) return null;
+    var row = pill.closest("tr[data-id]") || pill.closest("tr");
+    if (!row) return null;
+    var id = row.getAttribute("data-id") || "";
+    var txt = "";
+    var cell = row.children && row.children[0];
+    if (cell) {
+      var nm = cell.querySelector("a,span,div");
+      txt = (nm && (nm.textContent || "").trim()) || (cell.textContent || "").trim().split("\n")[0];
+    }
+    return { id: id, label: txt };
+  }
+  function decoratePills() {
+    var list = document.querySelectorAll(".uq-pill-main");
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      if (p.tagName === "BUTTON" || p.closest("button")) continue;
+      if (p.hasAttribute("aria-haspopup") || p.hasAttribute("data-slot") || p.hasAttribute("aria-expanded")) continue;
+      if (p.querySelector(".panext-caret")) continue;
+      p.style.cursor = "pointer";
+      var s = document.createElement("span");
+      s.className = "panext-caret";
+      s.textContent = "▾";
+      s.style.cssText = "margin-left:5px;font-size:10px;opacity:.55";
+      p.appendChild(s);
+    }
+  }
   function hitBand(e) {
     // 整个「总积分」单元格都可点，但内部原生控件（按钮/链接/下拉）放行
     var cell = e.target.closest && e.target.closest("td");
@@ -281,6 +380,12 @@
   }, true);
   document.addEventListener("click", function (e) {
     if (e.target.closest && e.target.closest("[data-panext-close]")) { e.preventDefault(); closePop(); return; }
+    var ph = pillHit(e);
+    if (ph) {
+      e.preventDefault(); e.stopPropagation();
+      openAccount(ph.id, ph.label, e);
+      return;
+    }
     var hit = hitBand(e);
     if (hit) {
       e.preventDefault(); e.stopPropagation();
@@ -295,13 +400,13 @@
   var timer = null;
   var mo = new MutationObserver(function () {
     clearTimeout(timer);
-    timer = setTimeout(function () { ensureToolbar(); applySort(); }, 260);
+    timer = setTimeout(function () { ensureToolbar(); applySort(); decoratePills(); }, 260);
   });
   function badge() {
     if (document.getElementById("panext-badge")) return;
     var b = document.createElement("div");
     b.id = "panext-badge";
-    b.textContent = "EXT v4";
+    b.textContent = "EXT v5";
     b.title = "panel-ext 已加载：组额度明细 / 即将过期合计 / 分组排序";
     b.style.cssText = "position:fixed;right:10px;bottom:10px;z-index:70;padding:2px 7px;border-radius:999px;font-size:11px;letter-spacing:.5px;" +
       "background:rgba(20,20,24,.85);color:#8ad;border:1px solid rgba(120,170,220,.45);cursor:default;user-select:none";
@@ -311,10 +416,11 @@
     badge();
     ensureToolbar();
     applySort();
+    decoratePills();
     mo.observe(document.body, { childList: true, subtree: true });
     setTimeout(function () { try { fillSoon(); } catch (e) {} }, 1500);
     // 用量是异步回填的，数值变化不一定触发 childList，定时兜底重排
-    setInterval(function () { try { ensureToolbar(); applySort(); fillSoon(); } catch (e) {} }, 2000);
+    setInterval(function () { try { ensureToolbar(); applySort(); decoratePills(); fillSoon(); } catch (e) {} }, 2000);
     W.__panext = { fillSoon: fillSoon, applySort: applySort, cache: SOON_CACHE, bodies: groupBodies, log: LOG };
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
