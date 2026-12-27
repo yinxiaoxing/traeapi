@@ -1,59 +1,40 @@
-## 0.1.23 — 2026-12-27
-
-- **修复总积分卡片不可点击**：traeapi 账号行的积分卡片是面板的 readonly 渲染（`div.uq-pill-main`，无 popover trigger），点它没有任何反应。panel-ext v5 接管这类卡片点击，弹「积分明细」：总积分、7 天过期、套餐/到期、逐条积分到期时间。
-- 只在卡片没有原生弹层时接管（`button` / `aria-haspopup` / `data-slot` / `aria-expanded` 一律放行），workbuddy 等原生富卡片行为不变。
-- readonly 卡片补上 `▾` 箭头与手型光标，提示可点。
-- 弹层位置改为视口内自动夹取，内容加载完成后重新定位，不再出现点在页面底部时弹层跑到屏幕外。
-- 分组卡片（可用合计/即将过期）点击行为保留。
-
-## 0.1.22 — 2026-12-27
-
-- panel-ext v4：整张分组卡片（td）可点击，弹层显示「总积分明细」：总积分合计、7 天到期合计、逐条积分到期时间
-- 点击命中放宽到整个 band 单元格，仍排除 ⋯ 菜单 / 添加账号 / 拖动把手等原生控件
-- 右下角徽标改为 `EXT v4`，便于确认已加载新版本
-- 点击卡片不会折叠分组（分组保持原展开状态）
-
 # 更新日志
 
-格式：每次发布在**顶部**新增一节，写明版本号、日期、变更内容。
-发版时必须同时提升 `package.json` 的 `version`。
+格式：每次发布在**顶部**新增一节，写明版本号、日期、变更内容；发版时必须同时提升 `package.json` 的 `version`。
+
+## 0.1.24 — 2026-12-27
+
+### 1. 模型数量 12 → 61（对齐官方插件）
+- 根因一：`batch_get_detail_param` 不报客户端版本时只返回 12 个配置。现在带完整 IDE 头（`x-app-version` / `x-ide-version` / `x-ide-version-code` / `x-ide-version-type` / `x-device-*` / `x-uid` 等）。
+- 根因二：官方会以两个客户端身份各问一遍再合并（SOLO `0.1.69/20260917` + Trae IDE `3.4.30/20261201`），IDE 独有的模型只有第二个身份能看到。
+- 根因三：过滤条件写错字段（原用 `max_window`，真实字段是 `context_window_tokens.dev`），导致大部分模型被当作「上下文太小」丢掉。现按官方 `chatModel()` 过滤：`usage === "chat_completion"`、`config_switch !== false`、非 `custom_model*`、非 `is_custom_model`、非 `is_invisible_to_user`。
+- 根因四：官方会为 `display_config.max_mode === true` 的模型额外列出 `<id>-max`（1M 窗口）型号，官方插件显示 ~60 个就是 38 个基础型号 + 23 个 Max 型号。现已同步生成。
+- 实测（真实账号）：`uniq=107`（0.1.69）/ `uniq=117`（3.4.30），落表 **61 个**。
+
+### 2. 添加账号报「refreshToken 已失效或被轮换（20101）」
+- 实测定位：现行 `ExchangeToken` 请求体只有 `ClientID/RefreshToken/DeviceID/PlatformCode/DeviceProof`，上游返回 **HTTP 401 `20405 Device proof required`**；代码随后回落到 `/cloudide/api/v3/trae/oauth/ExchangeToken` 旧接口，旧接口对绑定设备的 refreshToken 一律回 **20101**，于是提示成「refreshToken 失效」。
+- 修复：请求体改成官方形态——`ClientSecret` + `DeviceInfo`（`DeviceID`/`MachineID`/`PlatformCode: SOLO_PC`/`ClientVersion: 0.1.64`/`DevicePublicKey`/`DeviceBrand`/`DeviceCPU`/`OSInfo`/`OSVersion`）+ `DeviceProof` + `IDEVersion`；登录域名改为官方的 `api.trae.cn`。
+- 不再把 20405 降级到旧 `/cloudide/` 接口（那是 20101 的来源）。设备证明被拒时换一套设备身份重签一次再试。
+- `identity.mjs` 现在同时导出公钥（PEM SPKI，官方就是塞这个）；`token.mjs` 在缺少公钥时用 `node:crypto` 从私钥推导。
+- 设备身份（device/machine/key/pub）随 refreshToken 一起落盘复用，避免每次换票都换设备被判定为盗用。
+
+### 3. 面板卡片
+- 账号卡片上直接显示「即将过期 X」（橙色小字，7 天内到期的积分合计），对齐原生卡片。
+- 明细弹层改为面板原生排版：大号可用积分、`7 天内到期`、逐条「名称 / 明天到期|N 天后到期|永久 / 余额」，数字千分位、等宽对齐。
+- 徽标 `EXT v6`。
+
+## 0.1.23 — 2026-12-27
+- panel-ext v5：接管 traeapi 账号行的只读积分卡片（`div.uq-pill-main` 无 trigger），点击弹「积分明细」；放行 `button` / `aria-haspopup` / `data-slot` / `aria-expanded`，不影响 workbuddy 原生富卡片；弹层按视口自动夹取并二次定位。
+
+## 0.1.22 — 2026-12-27
+- panel-ext v4：整张分组卡片（td）可点击，弹层显示总积分合计与 7 天到期合计；点击不会折叠分组；`EXT v4` 徽标。
 
 ## 0.1.21 — 2026-12-27
-- panel-ext v3：右下角 EXT 自检徽标；找不到「分组与排序」时右上角浮动排序控件；拦截 pointerdown 防止点卡片被折叠；脚本注入 4 个 HTML 入口（含手机端）
-- 新增 `panel-ext/`：面板 UI 增强（组额度明细浮层、即将过期合计补算、分组按积分/即将过期排序），
-  以独立脚本注入 `/app/ui/app.js`，不再改动 minified chunk，面板换哈希也依然生效
-- 插件运行时代码与 0.1.20 一致，本次仅补充面板侧能力与文档
+- panel-ext v3：右下角 EXT 自检徽标；右侧浮动排序控件兜底；pointerdown 拦截防折叠；脚本注入 4 个 HTML 入口。
 
 ## 0.1.20 — 2026-12-27
-- 换票加文件锁（`/data/traeapi-tokens/<id>.lock`）：宿主按请求重建模块实例时进程内单飞会失效，
-  并发换票会互相把 refreshToken 轮换掉，表现为 `20101 Token 无效：refresh`
-- 拿到锁后重读磁盘上的最新 refreshToken / accessToken，别的实例刚换过就直接复用
-- 换票命中 201xx 且盘上票已变化时，用最新 refreshToken 自动重试一次
-- 陈旧锁（>60s）自动清理，避免进程被杀后卡死
+- 换票加文件锁 `/data/traeapi-tokens/<id>.lock`，防并发换票互相轮换 refreshToken（20101 Token 无效）。
+- 抢锁后重读磁盘最新票；201xx 且盘上票变化时自动重试一次；>60s 陈旧锁自动清理。
 
 ## 0.1.19 — 2026-12-27
-- 新增 `README.md`（安装、登录、更新流程、常见问题）
-- 新增本 `CHANGELOG.md`，此后每次更新都必须记录
-- 修复 `package.json` 中 `magpie.summary.zh` 的乱码字符
-
-## 0.1.18 — 2026-12-27
-- `201xx` 换票失败时直接给出「需重新登录」提示，不再把上游回显的 token 片段拼进报错
-- 失败信息统一截断到 160 字符，避免日志被整段 token 污染
-
-## 0.1.17 — 2026-12-27
-- refreshToken 轮换结果持久化到 `/data/traeapi-tokens/<sha256(uid|device|rt)[:24]>.json`
-- 同账号换票加 inflight 单飞，避免并发请求互相把 refreshToken 轮换掉
-- 取 token 时优先使用磁盘上的最新 refreshToken，而不是凭据里的旧票
-- 仓库改成「包仓库」形态：根部即插件包（`package.json` + `index.mjs` + `src/`），支持面板 `github:` 原生安装/更新
-
-## 0.1.16 — 2026-12-27
-- 签到改用官方 UG 接口所需请求头，修复 `code-9004 提交的订单参数不正确`
-- 余额查询补上订阅信息解析（`subscription.expiresAt`），供面板「有效期」列显示
-- 修复积分明细聚合导致的「界面渲染异常」（合计组件拿到空 `count` 崩溃）
-
-## 0.1.15 — 2026-12-26
-- 新增每日签到与签到状态展示
-- 积分入账核对（签到后回读积分差额）
-
-## 0.1.0 — 2026-12-25
-- 首个版本：Trae 账号登录（authorize 回调粘贴）、模型列表、对话、余额查询
+- 新增 README（安装、登录、更新、常见问题）。

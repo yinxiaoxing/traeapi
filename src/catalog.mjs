@@ -1,14 +1,23 @@
 export const ID = "traeapi"
 export const BASE = "https://trae-api-cn.mchost.guru"
 export const AGENT = "https://api5-normal.mchost.guru"
-export const OAUTH = "https://api.trae.com.cn"
+// 官方 Trae CN 用的就是 api.trae.cn（不是 .com.cn）；.com.cn 是另一套入口
+export const OAUTH = "https://api.trae.cn"
 export const CLIENT_ID = "en1oxy7wnw8j9n"
 export const UA = "TraeClient/TTNet"
 
+// 冷启动兜底列表（真实列表由 models.mjs 的 batch_get_detail_param 拉取，约 61 个含 Max）
 export const MODELS = [
-  "glm-5.3-flash", "glm-5.3", "glm-5.3-max", "Doubao-Seed-2.1-Pro", "Doubao-Seed-Code",
-  "kimi-k3-max", "kimi-k3.2-flash", "gpt-6.2-astra", "Deepseek-V4.1flash-261017",
-  "minimax-m4", "qwen3.5-max", "glm-4.7-flash",
+  "doubao-seed-2.2-turbo", "Doubao-Seed-2.1-Turbo", "Doubao-Seed-Code",
+  "deepseek-v4.1-flash-1214", "kimi-k3.2-flash", "glm-5.4", "glm-5.3-flash",
+  "glm-5.3-flashx", "glm-5.3", "minimax-m4-highspeed", "minimax-m4",
+  "deepseek-v4.1-flash", "DeepSeek-V4-Pro-Official", "kimi-k3.1-pro-highspeed",
+  "kimi-k3.1-pro", "kimi-k3", "mimo-v2.6-flash", "mimo-v2.6-pro",
+  "minimax-m3.1-flash", "minimax-m3", "step-5-preview", "qwen4-max",
+  "qwen3.8-flash", "qwen3.8-max", "Doubao-Seed-2.0-Code", "glm-5.1",
+  "glm-5v-turbo", "glm-5", "DeepSeek-V4-Flash", "DeepSeek-V4-Pro",
+  "kimi-k2.6", "kimi-k2.5", "minimax-m2.7", "qwen-3.6-plus", "qwen-3.5",
+  "Doubao-Seed-2.1-Pro", "qwen-3.7-plus", "Kuka-T",
 ]
 
 export function initialModels() {

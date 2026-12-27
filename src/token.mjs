@@ -1,8 +1,8 @@
 import { CLIENT_ID, OAUTH, UA } from "./catalog.mjs"
 import { hex, b64, utf8, derToP1363 } from "./util.mjs"
-import { importKey } from "./identity.mjs"
+import { importKey, newIdentity } from "./identity.mjs"
 import fs from "node:fs"
-import { createHash } from "node:crypto"
+import { createHash, createPrivateKey, createPublicKey } from "node:crypto"
 
 const CACHE = new Map()
 const INFLIGHT = new Map()
@@ -28,6 +28,17 @@ function writeStore(id, data) {
     fs.renameSync(f + ".tmp", f)
   } catch {}
 }
+// 盘上存的是 rotation 后的票和设备身份；设备身份必须跟着票一起复用，
+// 否则每次换票都换设备，服务器会认为票被盗用。
+function applySaved(cred, saved) {
+  if (!saved) return
+  if (saved.rt) cred.rt = saved.rt
+  if (saved.device) cred.device = saved.device
+  if (saved.machine) cred.machine = saved.machine
+  if (saved.key) cred.key = saved.key
+  if (saved.pub) cred.pub = saved.pub
+}
+
 const EXCHANGE = OAUTH + "/trae/api/v3/oauth/ExchangeToken"
 
 function lockPath(id) {
@@ -69,7 +80,7 @@ export async function accessToken(cred, fetchImpl, signal) {
   const id = sid(cred)
   const saved = readStore(id)
   if (saved) {
-    if (saved.rt) cred.rt = saved.rt
+    applySaved(cred, saved)
     if (saved.at && Number(saved.exp) > Date.now() + 60000) return saved.at
   }
   const hit = CACHE.get(id)
@@ -80,20 +91,20 @@ export async function accessToken(cred, fetchImpl, signal) {
     // 抢到锁后重读：这段时间里别的实例可能已经换过票
     const cur = readStore(id)
     if (cur) {
-      if (cur.rt) cred.rt = cur.rt
+      applySaved(cred, cur)
       if (cur.at && Number(cur.exp) > Date.now() + 60000) {
         CACHE.set(id, { at: cur.at, exp: Number(cur.exp), rt: cred.rt })
         return cur.at
       }
     }
     try {
-      return await exchange(cred, fetchImpl, signal)
+      return await exchange(cred, fetchImpl, signal, id)
     } catch (e) {
       // refreshToken 已被并发轮换：用盘上最新的票重试一次
       const last = readStore(id)
       if (last?.rt && last.rt !== cred.rt) {
-        cred.rt = last.rt
-        return await exchange(cred, fetchImpl, signal)
+        applySaved(cred, last)
+        return await exchange(cred, fetchImpl, signal, id)
       }
       throw e
     }
@@ -102,20 +113,23 @@ export async function accessToken(cred, fetchImpl, signal) {
   return job
 }
 
-export async function exchange(cred, fetchImpl, signal) {
-  if (!cred.key) return legacyExchange(cred, fetchImpl, signal)
+export async function exchange(cred, fetchImpl, signal, id) {
+  if (!cred.key) return legacyExchange(cred, fetchImpl, signal, id)
   try {
-    return await exchangeV3(cred, fetchImpl, signal)
+    return await exchangeV3(cred, fetchImpl, signal, id)
   } catch (e) {
-    if (!e.proof && !/20405|20403|设备证明/.test(e.message)) throw e
-    return legacyExchange(cred, fetchImpl, signal)
+    // 设备证明被拒（20405/20403）：不要退回 /cloudide/ 旧接口——旧接口会回 20101
+    // 把人误导成“refreshToken 失效”。换一套新设备身份重签一次即可（官方同样会重绑）。
+    if (!e.proof) throw e
+    Object.assign(cred, await newIdentity())
+    return await exchangeV3(cred, fetchImpl, signal, id)
   }
 }
 
-async function legacyExchange(cred, fetchImpl, signal) {
+async function legacyExchange(cred, fetchImpl, signal, id) {
   const body = { ClientID: CLIENT_ID, RefreshToken: cred.rt, ClientSecret: "-", UserID: "" }
   const json2 = await postJson(fetchImpl, OAUTH + "/cloudide/api/v3/trae/oauth/ExchangeToken", body, signal)
-  return applyResult(cred, json2)
+  return applyResult(cred, json2, id)
 }
 
 async function postJson(fetchImpl, url, body, signal) {
@@ -134,7 +148,7 @@ async function postJson(fetchImpl, url, body, signal) {
   try { return JSON.parse(text) } catch { return { __raw: text, __status: response.status } }
 }
 
-function applyResult(cred, json) {
+function applyResult(cred, json, id) {
   const res = json?.Result ?? json?.result ?? json?.data?.Result ?? json?.data?.result ?? {}
   const at = res.Token ?? res.token ?? res.AccessToken ?? res.accessToken
   if (!at) {
@@ -154,13 +168,38 @@ function applyResult(cred, json) {
   exp = exp > 0 ? exp * 1000 : Date.now() + 5 * 60000
   const fresh = res.RefreshToken ?? res.refreshToken
   if (fresh && fresh !== cred.rt) cred.rt = fresh
-  const id = sid(cred)
-  CACHE.set(id, { at, exp, rt: cred.rt })
-  writeStore(id, { rt: cred.rt, at, exp, updatedAt: Date.now() })
+  const key = id || sid(cred)
+  CACHE.set(key, { at, exp, rt: cred.rt })
+  writeStore(key, {
+    rt: cred.rt, at, exp, updatedAt: Date.now(),
+    device: cred.device, machine: cred.machine, key: cred.key, pub: cred.pub,
+  })
   return at
 }
 
-async function exchangeV3(cred, fetchImpl, signal) {
+// Trae CN 的 RefreshToken 只能通过带设备证明的 ExchangeToken 续期。
+// 请求体必须和官方一致：ClientSecret + DeviceInfo（含 DevicePublicKey/MachineID）+ IDEVersion，
+// 只发 ClientID/RefreshToken/DeviceID/PlatformCode 会被回 401 20405 "Device proof required"。
+function pubOf(cred) {
+  const p = String(cred.pub || "")
+  if (p.includes("BEGIN PUBLIC KEY")) return p
+  if (p) {
+    const s = p.replace(/\s+/g, "").replace(/(.{64})/g, "$1\n").trim()
+    return "-----BEGIN PUBLIC KEY-----\n" + s + "\n-----END PUBLIC KEY-----\n"
+  }
+  if (cred.key) {
+    try {
+      const raw = String(cred.key)
+      const k = raw.includes("BEGIN")
+        ? createPrivateKey({ key: raw, format: "pem", type: "pkcs8" })
+        : createPrivateKey({ key: Buffer.from(raw, "base64"), format: "der", type: "pkcs8" })
+      return createPublicKey(k).export({ type: "spki", format: "pem" })
+    } catch {}
+  }
+  return ""
+}
+
+async function exchangeV3(cred, fetchImpl, signal, id) {
   const key = await importKey(cred.key)
   const ts = Math.floor(Date.now() / 1000)
   const nonce = hex(16)
@@ -168,10 +207,24 @@ async function exchangeV3(cred, fetchImpl, signal) {
   const sig = derToP1363(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, utf8(msg)))
   const body = {
     ClientID: CLIENT_ID,
+    ClientSecret: "",
     RefreshToken: cred.rt,
-    DeviceID: cred.device,
-    PlatformCode: "IDE_PC",
+    DeviceInfo: {
+      DeviceID: cred.device || "",
+      MachineID: cred.machine || "",
+      PlatformCode: "SOLO_PC",
+      DeviceType: "PC",
+      DeviceName: "",
+      DeviceModel: "",
+      ClientVersion: "0.1.64",
+      DevicePublicKey: pubOf(cred),
+      DeviceBrand: "ASUS TUF Gaming A15 FA507RM_FA507RM",
+      DeviceCPU: "AMD",
+      OSInfo: "Windows",
+      OSVersion: "10.0.22631",
+    },
     DeviceProof: { Signature: b64(sig), Timestamp: ts, Nonce: nonce },
+    IDEVersion: "0.1.64",
   }
-  return applyResult(cred, await postJson(fetchImpl, EXCHANGE, body, signal))
+  return applyResult(cred, await postJson(fetchImpl, EXCHANGE, body, signal), id)
 }

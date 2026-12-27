@@ -4,7 +4,7 @@
   var W = window;
   if (W.__panExtLoaded) return;
   W.__panExtLoaded = true;
-  W.__panExtVersion = "v5";
+  W.__panExtVersion = "v6";
 
   var SORT_KEY = "panext.sort";
   var POP_ID = "panext-pop";
@@ -21,8 +21,18 @@
   }
   function money(v) {
     if (!isFinite(v)) return "—";
-    if (Math.abs(v) >= 10000) return (v / 10000).toFixed(2).replace(/\.?0+$/, "") + "万";
-    return String(Math.round(v * 100) / 100);
+    var n = Math.round(v * 100) / 100;
+    var parts = n.toFixed(2).split(".");
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return parts[0] + "." + parts[1];
+  }
+  function relText(ts, now) {
+    var e = Number(ts) || 0;
+    if (!e) return "永久";
+    var days = Math.ceil((e - now) / 864e5);
+    if (days <= 0) return "今天到期";
+    if (days === 1) return "明天到期";
+    return days + " 天后到期";
   }
   function dayText(ts) {
     var d = new Date(ts);
@@ -213,11 +223,10 @@
     if (box && box.__cx != null) place(box, box.__cx, box.__cy);
   }
   function shell(title, sub) {
-    return '<div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--hairline,#33343a)">' +
-      '<b style="font-size:13px">' + title + '</b>' +
-      '<span style="font-size:12px;opacity:.65">' + (sub || "") + '</span>' +
-      '<span style="flex:1"></span>' +
-      '<button data-panext-close style="border:0;background:transparent;color:inherit;cursor:pointer;font-size:16px;line-height:1">×</button></div>';
+    return '<div style="display:flex;align-items:flex-start;gap:8px;padding:11px 14px;border-bottom:1px solid var(--hairline,#33343a)">' +
+      '<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:600">' + title + '</div>' +
+      '<div style="font-size:11px;opacity:.6;margin-top:2px">' + (sub || "") + '</div></div>' +
+      '<button data-panext-close style="border:0;background:transparent;color:inherit;cursor:pointer;font-size:18px;line-height:1;opacity:.55">×</button></div>';
   }
   async function openGroup(provider, ev) {
     closePop();
@@ -257,12 +266,12 @@
       var soon = items.reduce(function (s, c) { return s + Number(c.remain || 0); }, 0);
       totalSoon += soon;
       var err = r.u.error ? '<div style="padding:4px 12px;color:#f88">' + r.u.error + "</div>" : "";
-      html += '<div style="padding:8px 12px;border-top:1px solid var(--hairline,#2a2b31)">' +
-        '<div style="display:flex;gap:8px"><b>' + (r.a.name || r.a.displayName || r.a.id.slice(-8)) + "</b>" +
-        '<span style="flex:1"></span><span>总积分 ' + (isFinite(avail) ? money(avail) : "—") + "</span>" +
-        (soon > 0 ? '<span style="color:#f0a53f">7 天过期 ' + money(soon) + "</span>" : "") + "</div>" + err +
-        (items.length ? '<div style="margin-top:4px;opacity:.75">' + items.map(function (c) {
-          return '<div>' + (c.name || "积分") + ' · ' + money(Number(c.remain)) + " · " + dayText(Number(c.expireAt)) + "</div>";
+      html += '<div style="padding:10px 14px;border-top:1px solid rgba(255,255,255,.05)">' +
+        '<div style="display:flex;gap:8px;align-items:baseline"><b style="font-size:12px">' + (r.a.name || r.a.displayName || r.a.id.slice(-8)) + "</b>" +
+        '<span style="flex:1"></span><span style="font-variant-numeric:tabular-nums">' + (isFinite(avail) ? money(avail) : "—") + "</span>" +
+        (soon > 0 ? '<span style="color:#f0a53f;font-size:11px">7 天内到期 ' + money(soon) + "</span>" : "") + "</div>" + err +
+        (items.length ? '<div style="margin-top:4px">' + items.map(function (c) {
+          return '<div style="display:flex;gap:8px;padding:2px 0;font-size:11px">' + '<span style="flex:1;opacity:.75">' + (c.name || "积分") + '</span>' + '<span style="opacity:.55">' + relText(Number(c.expireAt), now) + '</span>' + '<span style="min-width:64px;text-align:right;font-variant-numeric:tabular-nums">' + money(Number(c.remain)) + '</span></div>';
         }).join("") + "</div>" : "") + "</div>";
     });
     setBody(shell(name, "总积分 " + money(totalAvail) + " · 7 天过期 " + money(totalSoon)) + (html || '<div style="padding:12px">无账号</div>'));
@@ -306,21 +315,70 @@
     var status = sub.status || (sub.active === true ? "生效" : "");
     var exp = Number(sub.expiresAt || sub.expireAt || 0);
 
-    var html = '<div style="padding:10px 12px;border-bottom:1px solid var(--hairline,#2a2b31)">' +
-      '<div style="display:flex;gap:10px;align-items:baseline"><span style="opacity:.7">总积分</span><b style="font-size:15px">' + money(total) + '</b>' +
-      '<span style="flex:1"></span><span style="opacity:.7">7 天过期</span><b style="font-size:15px;color:' + (soon > 0 ? "#f0a53f" : "inherit") + '">' + money(soon) + '</b></div>' +
-      (plan || exp ? '<div style="margin-top:4px;opacity:.65">' + [plan ? "套餐 " + plan : "", status ? "状态 " + status : "", exp > 0 ? "到期 " + dayText(exp) : ""].filter(Boolean).join(" · ") + '</div>' : "") +
+    var html = '<div style="padding:12px 14px 10px">' +
+      '<div style="font-size:11px;opacity:.6">可用积分</div>' +
+      '<div style="font-size:24px;font-weight:600;line-height:1.3;font-variant-numeric:tabular-nums">' + money(total) + '</div>' +
+      '<div style="margin-top:4px;font-size:12px;' + (soon > 0 ? "color:#f0a53f" : "opacity:.6") + '">7 天内到期 ' + money(soon) + '</div>' +
+      (plan || exp ? '<div style="margin-top:6px;font-size:11px;opacity:.6">' + [plan ? "套餐 " + plan : "", status ? "状态 " + status : "", exp > 0 ? "到期 " + dayText(exp) : ""].filter(Boolean).join(" · ") + '</div>' : "") +
       '</div>';
-    if (!credits.length) html += '<div style="padding:12px;opacity:.7">暂无积分明细</div>';
-    else html += '<div style="padding:6px 12px 10px">' + credits.sort(function (a, b) { return Number(a.expireAt || 0) - Number(b.expireAt || 0); }).map(function (c) {
+    var rowsHtml = credits.sort(function (a, b) { return Number(a.expireAt || 0) - Number(b.expireAt || 0); }).map(function (c) {
       var e = Number(c.expireAt) || 0, near = e > now && e <= horizon;
-      return '<div style="display:flex;gap:8px;padding:3px 0;border-top:1px dashed rgba(255,255,255,.06)">' +
-        '<span style="flex:1;opacity:.85">' + (c.name || "积分") + '</span>' +
-        '<span>' + money(Number(c.remain)) + '</span>' +
-        '<span style="width:96px;text-align:right;' + (near ? "color:#f0a53f" : "opacity:.6") + '">' + (e ? dayText(e) : "永久") + '</span></div>';
-    }).join("") + '</div>';
-    setBody(shell("积分明细", name + " · 总积分 " + money(total) + " · 7 天过期 " + money(soon)) + html);
+      return '<div style="display:flex;align-items:center;gap:8px;padding:8px 14px;border-top:1px solid rgba(255,255,255,.05)">' +
+        '<span style="opacity:.4">·</span>' +
+        '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (c.name || "积分") + '</span>' +
+        '<span style="font-size:11px;' + (near ? "color:#f0a53f" : "opacity:.55") + '">' + relText(e, now) + '</span>' +
+        '<span style="min-width:74px;text-align:right;font-variant-numeric:tabular-nums">' + money(Number(c.remain)) + '</span></div>';
+    }).join("");
+    if (!credits.length) html += '<div style="padding:12px 14px;border-top:1px solid rgba(255,255,255,.05);opacity:.7">暂无积分明细</div>';
+    else html += rowsHtml;
+    setBody(shell("可用 " + money(total) + " 积分", name + " · 7 天内到期 " + money(soon)) + html);
     replace(box);
+  }
+
+  /* ---------- 账号行：卡片上直接显示即将过期积分 ---------- */
+  var ROW_CACHE = {};
+  var soonBusy = false;
+  async function decorateSoon() {
+    if (soonBusy) return;
+    var all = document.querySelectorAll("tr[data-id] .uq-pill-main");
+    var batch = [];
+    for (var i = 0; i < all.length && batch.length < 8; i++) {
+      var p = all[i];
+      if (p.tagName === "BUTTON" || p.closest("button")) continue;
+      if (p.hasAttribute("aria-haspopup") || p.hasAttribute("data-slot")) continue;
+      if (p.querySelector(".panext-soon")) continue;
+      if (!p.closest("tr[data-id]")) continue;
+      batch.push(p);
+    }
+    if (!batch.length) return;
+    soonBusy = true;
+    var now = Date.now(), horizon = now + 7 * 864e5;
+    try {
+      await Promise.all(batch.map(async function (p) {
+        var row = p.closest("tr[data-id]");
+        var id = row && row.getAttribute("data-id");
+        if (!id) return;
+        var c = ROW_CACHE[id];
+        if (!c || now - c.at > 300000) {
+          try {
+            var u = await (await fetch("/api/accounts/usage?id=" + encodeURIComponent(id), { credentials: "include" })).json();
+            var us = (((u.data || {}).results || [])[0] || {}).usage || {};
+            var soon = (Array.isArray(us.credits) ? us.credits : []).filter(function (x) {
+              var e = Number(x.expireAt);
+              return Number(x.remain) > 0 && e > now && e <= horizon;
+            }).reduce(function (s2, x) { return s2 + Number(x.remain || 0); }, 0);
+            c = ROW_CACHE[id] = { soon: soon, at: Date.now() };
+          } catch (e) { ROW_CACHE[id] = { soon: 0, at: Date.now() }; return; }
+        }
+        if (!(c.soon > 0) || p.querySelector(".panext-soon")) return;
+        var s2 = document.createElement("i");
+        s2.className = "panext-soon";
+        s2.textContent = "即将过期 " + money(c.soon);
+        s2.title = "7 天内到期 " + money(c.soon) + " 积分";
+        s2.style.cssText = "display:block;font-style:normal;margin-top:1px;font-size:10px;line-height:1.25;color:#f0a53f;opacity:.95";
+        p.appendChild(s2);
+      }));
+    } finally { soonBusy = false; }
   }
 
   /* ---------- 事件 ---------- */
@@ -400,13 +458,13 @@
   var timer = null;
   var mo = new MutationObserver(function () {
     clearTimeout(timer);
-    timer = setTimeout(function () { ensureToolbar(); applySort(); decoratePills(); }, 260);
+    timer = setTimeout(function () { ensureToolbar(); applySort(); decoratePills(); decorateSoon(); }, 260);
   });
   function badge() {
     if (document.getElementById("panext-badge")) return;
     var b = document.createElement("div");
     b.id = "panext-badge";
-    b.textContent = "EXT v5";
+    b.textContent = "EXT v6";
     b.title = "panel-ext 已加载：组额度明细 / 即将过期合计 / 分组排序";
     b.style.cssText = "position:fixed;right:10px;bottom:10px;z-index:70;padding:2px 7px;border-radius:999px;font-size:11px;letter-spacing:.5px;" +
       "background:rgba(20,20,24,.85);color:#8ad;border:1px solid rgba(120,170,220,.45);cursor:default;user-select:none";
@@ -418,10 +476,10 @@
     applySort();
     decoratePills();
     mo.observe(document.body, { childList: true, subtree: true });
-    setTimeout(function () { try { fillSoon(); } catch (e) {} }, 1500);
+    setTimeout(function () { try { fillSoon(); decorateSoon(); } catch (e) {} }, 1500);
     // 用量是异步回填的，数值变化不一定触发 childList，定时兜底重排
-    setInterval(function () { try { ensureToolbar(); applySort(); decoratePills(); fillSoon(); } catch (e) {} }, 2000);
-    W.__panext = { fillSoon: fillSoon, applySort: applySort, cache: SOON_CACHE, bodies: groupBodies, log: LOG };
+    setInterval(function () { try { ensureToolbar(); applySort(); decoratePills(); decorateSoon(); fillSoon(); } catch (e) {} }, 2000);
+    W.__panext = { fillSoon: fillSoon, applySort: applySort, cache: SOON_CACHE, bodies: groupBodies, log: LOG, decorateSoon: decorateSoon };
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();

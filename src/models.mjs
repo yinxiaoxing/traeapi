@@ -3,21 +3,91 @@ import { accessToken } from "./token.mjs"
 
 const CACHE = new Map()
 const TTL = 5 * 60 * 1000
+const FUNCTIONS = ["chat_v3", "solo_work_lite", "solo_agent", "solo_agent_lite", "solo_coder", "builder_v3", "builder"]
+const PRIORITY = ["solo_agent", "chat_v3", "solo_agent_lite", "solo_coder", "builder_v3", "builder"]
+// 模型列表必须向网关自报客户端版本：不报版本只能拿到 12 个配置。
+// 0.1.69 = SOLO 自己，3.4.30 = Trae IDE，各问一遍再合并（官方 ideClient 逻辑）。
+const CLIENTS = [
+  { version: "0.1.69", code: "20260917" },
+  { version: "3.4.30", code: "20261201" },
+]
+const APP_ID = "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8"
 
-const FUNCTIONS = ["builder", "builder_v3", "chat_v3", "code_reviewer", "code_review_summary", "refactor", "solo_agent"]
-const PRIORITY = ["solo_agent", "chat_v3", "builder", "builder_v3"]
-const INTERNAL_EXACT = ["Doubao_1_6", "doubao_1_6", "aquila", "sagitta"]
-const INTERNAL_PREFIX = ["custom_model", "search_agent", "fast_apply", "input_optimization", "explore", "file_search", "browser_use", "agnes", "summary", "commit"]
-const VISIBLE_MAX_MIN = 250000
-
-function isInternal(name) {
-  if (INTERNAL_EXACT.includes(name)) return true
-  return INTERNAL_PREFIX.some(p => name.startsWith(p))
+// 官方 chatModel()：只保留可聊天的条目
+function isChat(m) {
+  const id = String(m?.config_name || "").trim()
+  if (!id) return false
+  if (m.usage && m.usage !== "chat_completion") return false
+  if (m.config_switch === false) return false
+  if (/^custom_model/i.test(id)) return false
+  if (m.is_custom_model === true || m?.display_config?.is_custom_model === true) return false
+  if (m.is_invisible_to_user === true) return false
+  return true
 }
-const SKIP = new Set([
-  "summary", "title_generation", "fast_apply", "fast_apply_new", "input_optimization",
-  "custom_model_placeholder", "multimodal_image_kimi-k2.5", "context_selection",
-])
+
+// 上下文窗口：官方取 context_window_tokens.dev，再退 max / context_window_size
+function contextOf(m) {
+  const num = (x) => { const n = Number(x); return isFinite(n) ? n : 0 }
+  const cw = m?.context_window_tokens || {}
+  if (cw && isFinite(Number(cw.dev)) && Number(cw.dev) > 0) return Math.floor(Number(cw.dev))
+  const cs = m?.context_window_size || {}
+  const mx = cs?.max
+  if (Array.isArray(mx) && mx.length) return Math.floor(num(mx[0]))
+  if (mx != null && isFinite(Number(mx))) return Math.floor(Number(mx))
+  if (cw && cw.max != null) return Math.floor(num(cw.max))
+  return Math.floor(num(m?.prompt_max_tokens || m?.max_window || m?.max_tokens || 0))
+}
+
+// Max 模式：display_config.max_mode=true 且 context_window_tokens.max 更大时，
+// 官方会额外列出一个 <id>-max 型号（1M 窗口），这也是官方能显示 60 个的原因。
+function maxOf(m) {
+  const cw = m?.context_window_tokens || {}
+  const mx = Number(cw.max || 0)
+  if (!isFinite(mx) || mx <= 0) return 0
+  if (m?.display_config?.max_mode !== true) return 0
+  return Math.floor(mx)
+}
+
+function labelOf(m, id) {
+  const dc = m?.display_config || {}
+  return String(dc.display_name || dc.display_model_name || m?.display_name || m?.display_model_name || id)
+}
+
+function multimodalOf(m) {
+  if (typeof m?.multimodal === "boolean") return m.multimodal
+  if (typeof m?.display_config?.multimodal === "boolean") return m.display_config.multimodal
+  return undefined
+}
+
+export function extractModels(json) {
+  const groups = Array.isArray(json) ? [...json]
+    : (Array.isArray(json?.function_configs) ? [...json.function_configs]
+      : (Array.isArray(json?.data?.function_configs) ? [...json.data.function_configs] : []))
+  const rank = (fn) => { const i = PRIORITY.indexOf(fn); return i < 0 ? PRIORITY.length : i }
+  groups.sort((a, b) => rank(a?.function) - rank(b?.function))
+  const out = new Map()
+  for (const group of groups) {
+    const fn = group?.function || ""
+    for (const m of toList(group?.config_info_list)) {
+      if (!isChat(m)) continue
+      const id = String(m.config_name).trim()
+      const key = id.toLowerCase()
+      if (out.has(key)) continue
+      const image = multimodalOf(m)
+      const item = {
+        id, name: labelOf(m, id), object: "model", owned_by: "trae-" + fn, function: fn,
+        context: contextOf(m),
+      }
+      if (image !== undefined) item.image = image
+      out.set(key, item)
+      const maxWindow = maxOf(m)
+      if (maxWindow > (item.context || 0) && !out.has(key + "-max")) {
+        out.set(key + "-max", { ...item, id: id + "-max", name: item.name + " (Max)", context: maxWindow })
+      }
+    }
+  }
+  return [...out.values()]
+}
 
 // config_info_list 是 Python 字面量字符串（单引号 / True / False / None）
 export function pyLiteral(src) {
@@ -92,65 +162,61 @@ function toList(raw) {
   try { return pyLiteral(raw) } catch { return [] }
 }
 
-export function extractModels(json) {
-  const funcs = Array.isArray(json?.function_configs) ? [...json.function_configs] : []
-  const rank = (fn) => { const i = PRIORITY.indexOf(fn); return i < 0 ? PRIORITY.length : i }
-  funcs.sort((a, b) => rank(a?.function) - rank(b?.function))
-  const out = new Map()
-  for (const group of funcs) {
-    const fn = group?.function || ""
-    for (const m of toList(group?.config_info_list)) {
-      const id = String(m?.config_name || "").trim()
-      if (!id) continue
-      if (isInternal(id) || id.toLowerCase().includes("_advisor")) continue
-      if (m.config_switch === false || m.is_invisible_to_user === true) continue
-      const maxWindow = Number(m.max_window ?? m.max_tokens ?? m.max_context ?? 0)
-      if (!(maxWindow >= VISIBLE_MAX_MIN)) continue
-      const label = m?.display_config?.display_name || m?.display_config?.display_model_name || ""
-      if (!label) continue
-      const key = id.toLowerCase()
-      if (out.has(key)) continue
-      out.set(key, {
-        id, name: String(label), object: "model", owned_by: "trae-" + fn, function: fn,
-        context: maxWindow, image: m.supports_images === true, reasoning: m.reasoning === true,
-      })
-    }
-  }
-  return [...out.values()]
-}
-
 export async function fetchModels(cred, fetchImpl, signal) {
   const hit = CACHE.get(cred.rt)
   if (hit && Date.now() - hit.at < TTL) return hit.models
   const token = await accessToken(cred, fetchImpl, signal)
-  const response = await fetchImpl(AGENT + "/api/ide/v1/batch_get_detail_param", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: "Bearer " + token,
-      "x-ide-token": token,
-      "user-agent": "TraeClient/TTNet",
-      "x-app-id": "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8",
-      ...(cred.uid ? { "x-uid": String(cred.uid) } : {}),
-      "x-device-id": cred.device || "",
-      "x-machine-id": cred.machine || "",
-      "x-request-id": "req_" + Math.random().toString(16).slice(2),
-    },
-    body: JSON.stringify({
-      functions: FUNCTIONS, agent_type: "solo_agent",
-      current_config_info: { config_name: "", is_custom_model: false },
-      mode_type: 0, access_type: 0, ab_force_vids: "", ab_autotest_advanced_mode: 0,
-      show_custom_model: true,
-    }),
-    signal, redirect: "error",
+  const body = JSON.stringify({
+    functions: FUNCTIONS, agent_type: "",
+    current_config_info: { config_name: "", is_custom_model: false },
+    mode_type: 0, access_type: 0, ab_force_vids: "", ab_autotest_advanced_mode: 0,
+    show_custom_model: true,
   })
-  if (!response.ok) {
-    await response.body?.cancel()
-    throw new Error("模型目录请求失败 HTTP " + response.status)
+  const headers = (c) => ({
+    "content-type": "application/json",
+    authorization: "Bearer " + token,
+    "x-ide-token": token,
+    "x-cloudide-token": token,
+    ...(cred.uid ? { "x-uid": String(cred.uid) } : {}),
+    "x-app-id": APP_ID,
+    "x-app-version": c.version,
+    "x-app-version-code": c.code,
+    "x-ide-version": c.version,
+    "x-ide-version-code": c.code,
+    "x-ide-version-type": "stable",
+    "x-device-id": cred.device || "",
+    "x-machine-id": cred.machine || "",
+    "x-device-cpu": "AMD",
+    "x-device-brand": "ASUS TUF Gaming A15 FA507RM_FA507RM",
+    "x-device-type": "windows",
+    "x-os-version": "Windows 10",
+    "x-system-type": "Windows",
+    "x-request-id": "req_" + Math.random().toString(16).slice(2),
+  })
+  const groups = []
+  let lastError = null
+  for (const c of CLIENTS) {
+    try {
+      const response = await fetchImpl(AGENT + "/api/ide/v1/batch_get_detail_param", {
+        method: "POST", headers: headers(c), body, signal, redirect: "error",
+      })
+      if (!response.ok) {
+        await response.body?.cancel()
+        lastError = new Error("模型目录请求失败 HTTP " + response.status)
+        continue
+      }
+      const json = await response.json()
+      const list = Array.isArray(json?.function_configs) ? json.function_configs
+        : (Array.isArray(json?.data?.function_configs) ? json.data.function_configs : [])
+      if (list.length) groups.push(...list)
+    } catch (e) {
+      if (signal?.aborted) throw e
+      lastError = e
+    }
   }
-  const json = await response.json()
-  const models = extractModels(json)
-  if (!models.length) throw new Error("模型目录为空")
+  if (!groups.length) throw lastError || new Error("模型目录为空")
+  const models = extractModels(groups)
+  if (!models.length) throw lastError || new Error("模型目录为空")
   CACHE.set(cred.rt, { at: Date.now(), models })
   return models
 }
