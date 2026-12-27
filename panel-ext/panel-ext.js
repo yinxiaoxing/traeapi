@@ -4,7 +4,7 @@
   var W = window;
   if (W.__panExtLoaded) return;
   W.__panExtLoaded = true;
-  W.__panExtVersion = "v3";
+  W.__panExtVersion = "v4";
 
   var SORT_KEY = "panext.sort";
   var POP_ID = "panext-pop";
@@ -208,12 +208,12 @@
     closePop();
     var box = document.createElement("div");
     box.id = POP_ID;
-    box.style.cssText = "position:fixed;z-index:80;width:430px;max-height:70vh;overflow:auto;background:var(--surface,#1b1b1f);color:inherit;" +
+    box.style.cssText = "position:fixed;z-index:80;width:460px;max-height:70vh;overflow:auto;background:var(--surface,#1b1b1f);color:inherit;" +
       "border:1px solid var(--hairline,#33343a);border-radius:10px;box-shadow:0 12px 34px rgba(0,0,0,.45);font-size:12px";
     var x = ev.clientX + 12, y = ev.clientY + 12;
-    box.style.left = Math.max(8, Math.min(x, innerWidth - 446)) + "px";
+    box.style.left = Math.max(8, Math.min(x, innerWidth - 476)) + "px";
     box.style.top = Math.max(8, Math.min(y, innerHeight - 240)) + "px";
-    box.innerHTML = shell("额度明细", "加载中…");
+    box.innerHTML = shell("总积分明细", "加载中…");
     document.body.appendChild(box);
 
     var tb = document.querySelector('tbody.acct-group[data-provider="' + provider + '"]');
@@ -246,29 +246,46 @@
       var err = r.u.error ? '<div style="padding:4px 12px;color:#f88">' + r.u.error + "</div>" : "";
       html += '<div style="padding:8px 12px;border-top:1px solid var(--hairline,#2a2b31)">' +
         '<div style="display:flex;gap:8px"><b>' + (r.a.name || r.a.displayName || r.a.id.slice(-8)) + "</b>" +
-        '<span style="flex:1"></span><span>可用 ' + (isFinite(avail) ? money(avail) : "—") + "</span>" +
-        (soon > 0 ? '<span style="color:#f0a53f">即将过期 ' + money(soon) + "</span>" : "") + "</div>" + err +
+        '<span style="flex:1"></span><span>总积分 ' + (isFinite(avail) ? money(avail) : "—") + "</span>" +
+        (soon > 0 ? '<span style="color:#f0a53f">7 天过期 ' + money(soon) + "</span>" : "") + "</div>" + err +
         (items.length ? '<div style="margin-top:4px;opacity:.75">' + items.map(function (c) {
           return '<div>' + (c.name || "积分") + ' · ' + money(Number(c.remain)) + " · " + dayText(Number(c.expireAt)) + "</div>";
         }).join("") + "</div>" : "") + "</div>";
     });
-    setBody(shell(name, "可用 " + money(totalAvail) + " · 即将过期 " + money(totalSoon) + "（7 天）") + (html || '<div style="padding:12px">无账号</div>'));
+    setBody(shell(name, "总积分 " + money(totalAvail) + " · 7 天过期 " + money(totalSoon)) + (html || '<div style="padding:12px">无账号</div>'));
   }
 
   /* ---------- 事件 ---------- */
-  document.addEventListener("pointerdown", function (e) {
-    if (e.target.closest && e.target.closest(".grp-balance")) e.stopPropagation();
-  }, true);
-  document.addEventListener("click", function (e) {
-    if (e.target.closest && e.target.closest("[data-panext-close]")) { e.preventDefault(); closePop(); return; }
+  function hitBand(e) {
+    // 整个「总积分」单元格都可点，但内部原生控件（按钮/链接/下拉）放行
+    var cell = e.target.closest && e.target.closest("td");
+    if (cell) {
+      var tb0 = cell.closest("tbody.acct-group");
+      if (tb0 && cell.querySelector(".grp-band-inner, .grp-band-iner")) {
+        if (e.target.closest("button,a,input,select,textarea,[role=button]")) return null;
+        return { tb: tb0, inCell: true };
+      }
+    }
     var bal = e.target.closest && e.target.closest(".grp-balance");
     if (bal) {
       var tb = bal.closest("tbody.acct-group");
-      if (tb) {
-        e.preventDefault(); e.stopPropagation();
-        openGroup(tb.getAttribute("data-provider"), e);
-        return;
-      }
+      if (tb) return { tb: tb, inCell: false };
+    }
+    return null;
+  }
+  document.addEventListener("pointerdown", function (e) {
+    if (hitBand(e)) e.stopPropagation();
+  }, true);
+  document.addEventListener("mousedown", function (e) {
+    if (hitBand(e)) e.stopPropagation();
+  }, true);
+  document.addEventListener("click", function (e) {
+    if (e.target.closest && e.target.closest("[data-panext-close]")) { e.preventDefault(); closePop(); return; }
+    var hit = hitBand(e);
+    if (hit) {
+      e.preventDefault(); e.stopPropagation();
+      openGroup(hit.tb.getAttribute("data-provider"), e);
+      return;
     }
     var pop = document.getElementById(POP_ID);
     if (pop && !pop.contains(e.target)) closePop();
@@ -284,7 +301,7 @@
     if (document.getElementById("panext-badge")) return;
     var b = document.createElement("div");
     b.id = "panext-badge";
-    b.textContent = "EXT";
+    b.textContent = "EXT v4";
     b.title = "panel-ext 已加载：组额度明细 / 即将过期合计 / 分组排序";
     b.style.cssText = "position:fixed;right:10px;bottom:10px;z-index:70;padding:2px 7px;border-radius:999px;font-size:11px;letter-spacing:.5px;" +
       "background:rgba(20,20,24,.85);color:#8ad;border:1px solid rgba(120,170,220,.45);cursor:default;user-select:none";
