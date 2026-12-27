@@ -1,14 +1,50 @@
 import { CLIENT_ID, OAUTH, UA } from "./catalog.mjs"
 import { hex, b64, utf8, derToP1363 } from "./util.mjs"
 import { importKey } from "./identity.mjs"
+import fs from "node:fs"
+import { createHash } from "node:crypto"
 
 const CACHE = new Map()
+const INFLIGHT = new Map()
+const STORE_DIR = "/data/traeapi-tokens"
+
+// refreshToken 每次 ExchangeToken 都会轮换，必须落盘，否则重启后旧票直接 20101。
+function sid(cred) {
+  const base = String(cred.uid || cred.device || cred.rt || "anon")
+  return createHash("sha256").update(base).digest("hex").slice(0, 24)
+}
+function readStore(id) {
+  try {
+    const j = JSON.parse(fs.readFileSync(STORE_DIR + "/" + id + ".json", "utf8"))
+    if (j && typeof j === "object") return j
+  } catch {}
+  return null
+}
+function writeStore(id, data) {
+  try {
+    fs.mkdirSync(STORE_DIR, { recursive: true })
+    const f = STORE_DIR + "/" + id + ".json"
+    fs.writeFileSync(f + ".tmp", JSON.stringify(data))
+    fs.renameSync(f + ".tmp", f)
+  } catch {}
+}
 const EXCHANGE = OAUTH + "/trae/api/v3/oauth/ExchangeToken"
 
 export async function accessToken(cred, fetchImpl, signal) {
-  const hit = CACHE.get(cred.rt)
-  if (hit && hit.exp > Date.now() + 60000) return hit.at
-  return exchange(cred, fetchImpl, signal)
+  const id = sid(cred)
+  const saved = readStore(id)
+  if (saved) {
+    if (saved.rt) cred.rt = saved.rt
+    if (saved.at && Number(saved.exp) > Date.now() + 60000) return saved.at
+  }
+  const hit = CACHE.get(id)
+  if (hit && hit.exp > Date.now() + 60000 && hit.rt === cred.rt) return hit.at
+  // 单飞：同一账号并发刷新会互相把对方轮换掉（TraeWork2API 钉过的坑）。
+  const running = INFLIGHT.get(id)
+  if (running) return running
+  const job = exchange(cred, fetchImpl, signal).finally(() => INFLIGHT.delete(id))
+  INFLIGHT.set(id, job)
+  return job
 }
 
 export async function exchange(cred, fetchImpl, signal) {
@@ -55,14 +91,17 @@ function applyResult(cred, json) {
       err.proof = true
       throw err
     }
-    throw new Error("换票失败：" + String(code) + " " + String(msg).slice(0, 160))
+    const hint = /201/.test(String(code)) ? "（refreshToken 已失效或被轮换，请在面板重新登录该账号）" : ""
+    throw new Error("换票失败：" + String(code) + " " + String(msg).slice(0, 160) + hint)
   }
   let exp = Number(res.TokenExpireAt ?? res.tokenExpireAt ?? 0)
   if (exp > 1e12) exp = Math.floor(exp / 1000)
   exp = exp > 0 ? exp * 1000 : Date.now() + 5 * 60000
   const fresh = res.RefreshToken ?? res.refreshToken
   if (fresh && fresh !== cred.rt) cred.rt = fresh
-  CACHE.set(cred.rt, { at, exp })
+  const id = sid(cred)
+  CACHE.set(id, { at, exp, rt: cred.rt })
+  writeStore(id, { rt: cred.rt, at, exp, updatedAt: Date.now() })
   return at
 }
 

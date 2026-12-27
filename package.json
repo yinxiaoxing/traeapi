@@ -1,6 +1,6 @@
 {
   "name": "traeapi",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "type": "module",
   "main": "index.mjs",
   "magpie": {
@@ -9,6 +9,8 @@
       "zh": "Trae SOLO 官方协议直连（自实现，无需中转）",
       "en": "Native Trae SOLO protocol provider"
     },
-    "providers": ["traeapi"]
+    "providers": [
+      "traeapi"
+    ]
   }
 }
