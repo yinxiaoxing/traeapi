@@ -2,6 +2,22 @@
 
 格式：每次发布在**顶部**新增一节，写明版本号、日期、变更内容；发版时必须同时提升 `package.json` 的 `version`。
 
+## 0.1.27 — 2026-12-28
+
+### 1. 修「有效期不显示」：auth 契约改成面板认的 access/refresh/expires
+- authorize / 回调成功原先只返回 `{ type:"success", key:"<整包 cred JSON>" }`，magpie 只从 `access` / `refresh` / `expires`（毫秒时间戳）落库有效期字段，所以面板「有效期」列一直空。
+- 新增 `authOf(cred)` 统一产出 `access`（at）、`refresh`（rt）、`expires`（cred.exp 或 JWT exp）、`accountId`、`uid`、`metadata`、`key`；两处登录成功返回值都走它。
+- 新增脚本插件 `refresh(auth)` 钩子：按 `keyOf(auth)` 还原凭证 → `accessToken()` 换新 at → 回传新的 access/refresh/expires；换票被拒（20101/20104/20105/invalid/expired）返回 `{ signIn:"expired" }`，网络类失败且原 at 仍有效时返回 `{}` 保号。
+- `keyOf()` 兼容面板只回传 `{ refresh, metadata }` 的形态，从 metadata 重建 device / machine / deviceKey / pub。
+
+### 2. 积分卡片恢复「总积分 + 7 天即将过期 + 进度条」
+- `usage` 曾误删 `wallets`，导致面板 `tc()` 取不到最大 total 钱包 → 退化成不可点的纯文字（`usage-sum-wrap`）。
+- 已恢复 `wallets`（积分池 / SOLO并发 / SOLO套餐 / 官方汇总）：`tc()` 命中后渲染原生 `button.uq-pool-main` —— 左侧「剩 X / 共 Y」、右侧 7 天即将过期徽标、下方按剩余比例着色的进度条；点开是面板原生 `credit-expiry` 明细（trae9 样式）。
+- `panel-ext` v10：accountFeatures 用 snake_case（`usage` / `credit_detail` / `credit_expiry` / `expiry`）补齐，并包一层 `wbApp.applyAccounts`，每次 20 秒轮询落地后立刻回补，避免卡片在两态之间闪。
+
+### 3. 现场取证
+- `usage` 每次被拉取会落 `/data/traeapi-debug-usage.json`（try/catch 包裹，无写权限时静默跳过），便于核对卡片拿到的 `credits[]` / `wallets[]` 字段。
+
 ## 0.1.26 — 2026-12-28
 
 - 修复 package.json：0.1.25 的清单被编辑器写坏（带了 UTF-8 BOM、中文变乱码且字符串未闭合），导致面板「更新 TraeAPI」报 脚本插件清单（package.json）无法解析（第 7 行第 0 列）。已按 0.1.23 的正确清单重建，只改版本号，无 BOM、LF、合法 JSON。

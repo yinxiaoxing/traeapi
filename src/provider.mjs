@@ -11,8 +11,55 @@ const RAW = new Map() // 纯 refreshToken 账号的临时身份（进程内）
 
 function keyOf(auth) {
   if (!auth) return ""
+  if (typeof auth === "string") return auth.trim()
   const key = typeof auth.key === "string" ? auth.key.trim() : ""
-  return key
+  if (key) return key
+  if (typeof auth.refresh === "string" && auth.refresh.trim()) {
+    const m = auth.metadata && typeof auth.metadata === "object" ? auth.metadata : {}
+    const c = { rt: auth.refresh.trim() }
+    if (auth.access) c.at = auth.access
+    if (auth.expires) c.exp = Number(auth.expires)
+    if (auth.uid || m.uid) c.uid = auth.uid || m.uid
+    if (m.device) c.device = m.device
+    if (m.machine) c.machine = m.machine
+    if (m.deviceKey) c.key = m.deviceKey
+    if (m.pub) c.pub = m.pub
+    if (m.name) c.name = m.name
+    return JSON.stringify(c)
+  }
+  return ""
+}
+
+function jwtExp(at) {
+  try {
+    const p = String(at || "").split(".")
+    if (p.length !== 3) return 0
+    const b = Buffer.from(p[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8")
+    return Number(JSON.parse(b).exp || 0) * 1000
+  } catch (e) {
+    return 0
+  }
+}
+
+function metaOf(cred) {
+  return { device: cred.device, machine: cred.machine, deviceKey: cred.key, pub: cred.pub, name: cred.name || "", uid: cred.uid || "" }
+}
+
+// magpie 的 auth 结果契约：access/refresh/expires 才会落库成「有效期」，
+// key 只是本插件自己的完整凭据副本（含设备私钥）。
+function authOf(cred) {
+  const exp = Number(cred.exp || 0) || jwtExp(cred.at)
+  cred.exp = exp
+  return {
+    type: "success",
+    access: cred.at || "",
+    refresh: cred.rt || "",
+    expires: exp,
+    accountId: cred.name || (cred.uid ? "Trae " + String(cred.uid).slice(0, 8) : "Trae"),
+    uid: cred.uid || "",
+    metadata: metaOf(cred),
+    key: JSON.stringify(cred),
+  }
 }
 
 function parseCred(raw) {
@@ -196,7 +243,7 @@ export function createProvider(fetchImpl) {
                       return { type: "failed", error: e.message || "授权失败" }
                     }
                   }
-                  return { type: "success", key: JSON.stringify(cred) }
+                  return authOf(cred)
                 } catch (e) {
                   return { type: "failed", error: e.message || "授权失败" }
                 }
@@ -210,13 +257,40 @@ export function createProvider(fetchImpl) {
             try {
               const cred = await prepareRaw(String(key).trim())
               await accessToken(cred, fetchImpl)
-              return { type: "success", key: JSON.stringify(cred) }
+              return authOf(cred)
             } catch (e) {
               return { type: "failed", error: e.message || "refreshToken 无效" }
             }
           },
         },
       ],
+      async refresh(auth) {
+        const raw = keyOf(auth)
+        if (!raw) return { signIn: "expired" }
+        let cred
+        try {
+          cred = raw.startsWith("{") ? parseCred(raw) : (RAW.get(raw) || await prepareRaw(raw))
+        } catch (e) {
+          return { signIn: "expired" }
+        }
+        try {
+          await accessToken(cred, fetchImpl)
+        } catch (e) {
+          if (/20(1|4|5)\d\d|invalid|expired|失效|revoked/i.test(String(e.message || ""))) {
+            return { signIn: "expired" }
+          }
+          if (!(Number(cred.exp || 0) > Date.now() + 60000)) return {}
+        }
+        return {
+          access: cred.at || "",
+          refresh: cred.rt || "",
+          expires: Number(cred.exp || 0) || jwtExp(cred.at),
+          accountId: cred.name || (cred.uid ? "Trae " + String(cred.uid).slice(0, 8) : "Trae"),
+          uid: cred.uid || "",
+          metadata: metaOf(cred),
+          key: JSON.stringify(cred),
+        }
+      },
       async loader(getAuth) {
         const raw = keyOf(await getAuth())
         if (!raw) return {}

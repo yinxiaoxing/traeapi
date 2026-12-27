@@ -374,7 +374,7 @@ export async function accountUsage(cred, fetchImpl, signal) {
     status: plan,
   }
 
-  return {
+  const out = {
     plan,
     unit: "积分",
     balance: available,
@@ -386,6 +386,8 @@ export async function accountUsage(cred, fetchImpl, signal) {
     credits,
     // 与官方 trae 同构的额度来源结构
     quotaSources,
+    // 面板账号卡的富卡片（uq-pool-main / 进度条 / 明细弹层）靠 wallets 里的
+    // 最大 total 钱包决定形态；删掉会退化成不可点的纯文字，勿删。
     wallets,
     subscription,
     // 额外信息（部分版本会透传）
@@ -395,4 +397,10 @@ export async function accountUsage(cred, fetchImpl, signal) {
     expiringSoon: sevenDay,
     checkedIn: ci ? !!ci.claimed : null,
   }
+  // 现场取证：面板拉 usage 时落一份快照，便于核对卡片拿到的字段
+  try {
+    const fs = await import("node:fs")
+    fs.writeFileSync("/data/traeapi-debug-usage.json", JSON.stringify({ at: Date.now(), uid: cred.uid || "", out }))
+  } catch {}
+  return out
 }
