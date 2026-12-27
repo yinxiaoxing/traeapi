@@ -30,6 +30,41 @@ function writeStore(id, data) {
 }
 const EXCHANGE = OAUTH + "/trae/api/v3/oauth/ExchangeToken"
 
+function lockPath(id) {
+  return STORE_DIR + "/" + id + ".lock"
+}
+// 宿主可能按请求重建模块实例，进程内 INFLIGHT 挡不住并发；用排他锁文件串行化换票。
+async function withLock(id, fn) {
+  let fd = null
+  try {
+    fs.mkdirSync(STORE_DIR, { recursive: true })
+    const p = lockPath(id)
+    const deadline = Date.now() + 20000
+    for (;;) {
+      try {
+        fd = fs.openSync(p, "wx")
+        break
+      } catch (e) {
+        if (e.code !== "EEXIST") break
+        try {
+          const st = fs.statSync(p)
+          if (Date.now() - st.mtimeMs > 60000) { fs.unlinkSync(p); continue }
+        } catch {}
+        if (Date.now() > deadline) break
+        await new Promise(r => setTimeout(r, 120))
+      }
+    }
+  } catch {}
+  try {
+    return await fn()
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd) } catch {}
+      try { fs.unlinkSync(lockPath(id)) } catch {}
+    }
+  }
+}
+
 export async function accessToken(cred, fetchImpl, signal) {
   const id = sid(cred)
   const saved = readStore(id)
@@ -39,10 +74,30 @@ export async function accessToken(cred, fetchImpl, signal) {
   }
   const hit = CACHE.get(id)
   if (hit && hit.exp > Date.now() + 60000 && hit.rt === cred.rt) return hit.at
-  // 单飞：同一账号并发刷新会互相把对方轮换掉（TraeWork2API 钉过的坑）。
   const running = INFLIGHT.get(id)
   if (running) return running
-  const job = exchange(cred, fetchImpl, signal).finally(() => INFLIGHT.delete(id))
+  const job = withLock(id, async () => {
+    // 抢到锁后重读：这段时间里别的实例可能已经换过票
+    const cur = readStore(id)
+    if (cur) {
+      if (cur.rt) cred.rt = cur.rt
+      if (cur.at && Number(cur.exp) > Date.now() + 60000) {
+        CACHE.set(id, { at: cur.at, exp: Number(cur.exp), rt: cred.rt })
+        return cur.at
+      }
+    }
+    try {
+      return await exchange(cred, fetchImpl, signal)
+    } catch (e) {
+      // refreshToken 已被并发轮换：用盘上最新的票重试一次
+      const last = readStore(id)
+      if (last?.rt && last.rt !== cred.rt) {
+        cred.rt = last.rt
+        return await exchange(cred, fetchImpl, signal)
+      }
+      throw e
+    }
+  }).finally(() => INFLIGHT.delete(id))
   INFLIGHT.set(id, job)
   return job
 }
