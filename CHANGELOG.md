@@ -2,6 +2,27 @@
 
 格式：每次发布在**顶部**新增一节，写明版本号、日期、变更内容；发版时必须同时提升 `package.json` 的 `version`。
 
+## 0.1.30 — 2026-12-28
+
+### 「有效期」不显示的根因与修复
+面板的 `GET /api/accounts?view=index` 对我们账号返回的是
+`hasToken: true / hasAccessToken: false / hasRefreshToken: false / longLived: true`，
+并且**没有 `expiresAt` 字段** —— 于是「有效期」列只能是 `—`，也不可能续期。
+
+原因：`login()/verify()` 的结果里同时给了 `key`（插件自己的完整凭据 JSON）。host 看到 `key`
+就把它当成 opaque token 落库（token 模式 / longLived），`access`、`refresh`、`expires`
+全部不当回事。
+
+修复：`authOf()` 与 `login()` 的 resume 分支不再返回 `key`，只返回
+`{ type:"success", access, refresh, expires, accountId, uid, metadata }`。
+设备信息（device/machine/deviceKey/pub）放 `metadata`，`keyOf()` 用
+`refresh + metadata` 还原完整凭据，因此续期链路不变。
+
+注意：
+- **已经存在的老账号不会自动变化**（它们落库时只有 token）。要看到「有效期」并启用续期，
+  重新添加一次该账号即可（或用面板的重新授权）。
+- 旧的 token 模式账号仍然可用：`parseCred()` 继续兼容 `key`。
+
 ## 0.1.29 — 2026-12-28
 
 ### 结论：`credit_detail` / `credit_expiry` 脚本插件声明不了

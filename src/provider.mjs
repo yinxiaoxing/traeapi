@@ -45,8 +45,10 @@ function metaOf(cred) {
   return { device: cred.device, machine: cred.machine, deviceKey: cred.key, pub: cred.pub, name: cred.name || "", uid: cred.uid || "" }
 }
 
-// magpie 的 auth 结果契约：access/refresh/expires 才会落库成「有效期」，
-// key 只是本插件自己的完整凭据副本（含设备私钥）。
+// magpie 的 auth 结果契约：只有 access/refresh/expires 会落库成 auth 账号（有「有效期」、
+// 可续期）；一旦同时给出 key，host 会把它当成 opaque token（hasToken=True / longLived=True），
+// 账号就没有有效期、也不能续期。所以这里不再返回 key，设备信息放 metadata，
+// keyOf() 会用 refresh+metadata 还原完整凭据。
 function authOf(cred) {
   const exp = Number(cred.exp || 0) || jwtExp(cred.at)
   cred.exp = exp
@@ -58,7 +60,6 @@ function authOf(cred) {
     accountId: cred.name || (cred.uid ? "Trae " + String(cred.uid).slice(0, 8) : "Trae"),
     uid: cred.uid || "",
     metadata: metaOf(cred),
-    key: JSON.stringify(cred),
   }
 }
 
@@ -288,7 +289,6 @@ export function createProvider(fetchImpl) {
           accountId: cred.name || (cred.uid ? "Trae " + String(cred.uid).slice(0, 8) : "Trae"),
           uid: cred.uid || "",
           metadata: metaOf(cred),
-          key: JSON.stringify(cred),
         }
       },
       async loader(getAuth) {
