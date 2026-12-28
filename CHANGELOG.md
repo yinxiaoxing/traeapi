@@ -2,6 +2,29 @@
 
 格式：每次发布在**顶部**新增一节，写明版本号、日期、变更内容；发版时必须同时提升 `package.json` 的 `version`。
 
+## 0.1.31 — 2026-12-28
+
+### 账号卡改成「总积分 + 7天内到期」两个窗口
+
+脚本插件的 usage 会被 host 归一化成固定字段集合，`credits` / `wallets` 被丢弃
+（实测返回后 `/api/accounts/usage` 只剩 `available / availableView / balanceView /
+quotaSources / resets / signIn / subscription / success / unit / user / warnings /
+windows`）。面板里官方 Trae 那种「总积分 + 7天徽标 + 绿橙红进度条」单卡片，取数走
+`usage.credits`，脚本插件给不出来。
+
+改成用 `windows` 摆两个数字：
+
+- 窗口 1 `积分`：`limit = 总积分`、`used = 总积分 - 可用`（host 用 `limit - used`
+  反算 `remaining`，所以 `used` 必须给），并加 `aside: true`，只做展示，不参与
+  「部分窗口偏低」判定（否则 host 算出的 `remainingPercent` 会把整行标成偏低）。
+- 窗口 2 `7天内到期`：`remaining = limit = 7 天内到期积分`，`runsOutAt` 指向最近
+  一份即将过期积分的到期时间；host 映射成 `expiresAt` / `expiresAmount`，面板自动
+  生成「其中 X 将于 MM-DD 到期」。
+
+实测结果：余额列显示 `积分 剩 2481.71 / 2800 积分` 与
+`7天内到期 剩 781.71 / 781.71 积分`，状态 `额度充足`，点「额度详情」弹原生
+`额度明细`，两窗口都在。
+
 ## 0.1.30 — 2026-12-28
 
 ### 「有效期」不显示的根因与修复

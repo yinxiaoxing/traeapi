@@ -52,6 +52,22 @@ https://github.com/yinxiaoxing/traeapi
 > 每个账号是独立会话。请不要让两个程序（例如本插件和 TraeWork2API）共用同一个 refreshToken ——
 > Trae 每次换票都会轮换 refreshToken，共用必然导致其中一个报 `20101`。
 
+## 账号卡额度显示（windows 两窗口）
+
+脚本插件的 usage 会被 host 归一化，`credits` / `wallets` 一律丢弃，能上账号卡的
+只有 `windows` / `available` / `unit` / `subscription` / `signIn`。所以卡片用两个窗口
+表达：
+
+| 窗口 | 字段 | 面板显示 |
+| --- | --- | --- |
+| `积分` | `limit=总量`、`used=总量-可用`、`aside=true` | `剩 X / 共 Y 积分` |
+| `7天内到期` | `remaining=limit=7天到期积分`、`runsOutAt=最近到期时间` | `剩 X / X 积分` + 「其中 X 将于 MM-DD 到期」 |
+
+- `aside: true` 让这个窗口不参与「部分窗口偏低」判定，避免 host 用 `used` 反算的
+  `remainingPercent` 把整行标红。
+- 官方 Trae 的单卡片「总积分 + 7天徽标 + 进度条」取数走 `usage.credits`，脚本插件
+  拿不到，只能做到上面这种两行明细。
+
 ## 面板闸门（脚本插件必须的一次性设置）
 
 账号卡要渲染成「可点按钮 + 总积分明细 + 7 天内到期」，面板需要两个 provider 能力为 true：

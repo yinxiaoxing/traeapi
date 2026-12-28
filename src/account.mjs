@@ -324,9 +324,15 @@ export async function accountUsage(cred, fetchImpl, signal) {
   const nearestExpire = credits
     .filter((c) => c.remain > 0 && c.expireAt > now)
     .sort((a, b) => a.expireAt - b.expireAt)[0]
+  // 两个窗口：
+  //  1) 积分池（总积分）：remaining=可用、limit=总量 → 账号卡余额列显示「剩 X / 共 Y 积分」
+  //  2) 7 天内到期：remaining=sevenDay、limit=sevenDay，并把 runsOutAt 指向最近一份
+  //     即将过期积分的到期时间 → 明细里直接看到「7天内到期 999.94 积分 · 到期 12-29」
+  // 说明：脚本插件的 credits/wallets 会被 host 归一化丢弃，账号卡做不出官方 Trae 那种
+  // 「右侧 7天 xxx 徽标 + 绿/橙/红进度条」，只能借 windows 把两个数字都摆到面板上。
   const windows = []
   if (quota > 0) {
-    const w = {
+    windows.push({
       label: "积分",
       name: "积分",
       unit: "积分",
@@ -334,13 +340,26 @@ export async function accountUsage(cred, fetchImpl, signal) {
       limit: quota,
       used: usedTotal,
       amount: usedTotal,
+      aside: true,
+    })
+  }
+  if (sevenDay > 0) {
+    const exp = {
+      label: "7天内到期",
+      name: "7天内到期",
+      unit: "积分",
+      remaining: sevenDay,
+      limit: sevenDay,
+      used: 0,
+      amount: 0,
+      remainingPercent: 100,
     }
-    if (nearestExpire) w.runsOutAt = nearestExpire.expireAt
-    if (sevenDay > 0) {
-      w.runsOut = sevenDay
-      w.outlasts = round2(Math.max(0, available - sevenDay))
+    if (nearestExpire) {
+      exp.runsOutAt = nearestExpire.expireAt
+      exp.runsOut = sevenDay
+      exp.outlasts = round2(Math.max(0, available - sevenDay))
     }
-    windows.push(w)
+    windows.push(exp)
   }
 
   // 官方 trae 的 usage 还带 quotaSources / wallets / subscription，账号卡上的
