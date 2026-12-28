@@ -93,10 +93,11 @@ function json(body, status = 200) {
 async function* withTools(source, id, model, state) {
   const parser = makeParser()
   const created = Math.floor(Date.now() / 1000)
-  const mk = (delta, finish) => ({
-    id, object: "chat.completion.chunk", created, model,
-    choices: [{ index: 0, delta: delta || {}, ...(finish ? { finish_reason: finish } : {}) }],
-  })
+  const mk = (delta, finish) => {
+    const choice = { index: 0, delta: delta || {} }
+    if (finish) choice.finish_reason = finish
+    return { id, object: "chat.completion.chunk", created, model, choices: [choice] }
+  }
   for await (const chunk of source) {
     const c = chunk.choices && chunk.choices[0]
     const d = (c && c.delta) || {}

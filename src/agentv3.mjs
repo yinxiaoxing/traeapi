@@ -48,6 +48,7 @@ function renderVariables({ uid, model, prompt, system, nativeTools }) {
   const d = String(now.getUTCDate()).padStart(2, "0")
   const week = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][now.getUTCDay()]
   return JSON.stringify({ ...VARS_BASE,
+    native_function_call: !!nativeTools,
     powered_by: model, date: y + "-" + m + "-" + d,
     current_time: "" + y + m + d + " 00:00:00, " + week,
     custom_agent_prompt: system || null, unique_user_id: uid || "",
@@ -112,7 +113,7 @@ export async function chatStream({ cred, at, payload, fetchImpl, signal, nativeT
       query,
     },
     history_id_list: [],
-    available_tool_list: useNative ? TOOLS : [],
+    available_tool_list: TOOLS,
     mcp_tool_list: [], mcp_tool_name: {},
     render_context: { variables: renderVariables({ uid: cred.uid, model, prompt, system, nativeTools: useNative }), references: {} },
     skill_list: [], raw_rules: rawRules, mcp_folder_base_path: "",

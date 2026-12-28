@@ -1,0 +1,12 @@
+﻿import { makeParser } from "./src/tools.mjs";
+const s = '<tool_call>{"name":"get_weather","arguments":{"city":"Shanghai"}}</tool_call>';
+const p = makeParser();
+console.log("one-shot", JSON.stringify(p.push(s)), JSON.stringify(p.flush()));
+const p2 = makeParser(); const out = [];
+for (const ch of s.split("")) out.push(...p2.push(ch));
+out.push(...p2.flush());
+console.log("by-char", JSON.stringify(out));
+const p3 = makeParser(); const o3 = [];
+for (let i = 0; i < s.length; i += 3) o3.push(...p3.push(s.slice(i, i + 3)));
+o3.push(...p3.flush());
+console.log("by-3", JSON.stringify(o3));
