@@ -5,6 +5,7 @@ import { fetchModels, cachedModels } from "./models.mjs"
 import { accountUsage, checkin as runCheckin } from "./account.mjs"
 import { newIdentity } from "./identity.mjs"
 import { hex } from "./util.mjs"
+import { toolPrompt, makeParser, eventsToChunks } from "./tools.mjs"
 
 const CB = "http://127.0.0.1:18080/authorize"
 const RAW = new Map() // 纯 refreshToken 账号的临时身份（进程内）
@@ -88,6 +89,30 @@ function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
 }
 
+// 把上游正文里的 <tool_call> 协议切出来，转成 OpenAI 的 tool_calls 增量
+async function* withTools(source, id, model, state) {
+  const parser = makeParser()
+  const created = Math.floor(Date.now() / 1000)
+  const mk = (delta, finish) => ({
+    id, object: "chat.completion.chunk", created, model,
+    choices: [{ index: 0, delta: delta || {}, ...(finish ? { finish_reason: finish } : {}) }],
+  })
+  for await (const chunk of source) {
+    const c = chunk.choices && chunk.choices[0]
+    const d = (c && c.delta) || {}
+    if (d.content) {
+      for (const x of eventsToChunks(parser.push(d.content), mk, state)) yield x
+      continue
+    }
+    if (c && c.finish_reason) {
+      state.finish = c.finish_reason
+      continue
+    }
+    if (d.reasoning_content) yield chunk
+  }
+  for (const x of eventsToChunks(parser.flush(), mk, state)) yield x
+}
+
 export function createProvider(fetchImpl) {
   function loginURL(ident) {
     const q = new URLSearchParams({
@@ -135,20 +160,35 @@ export function createProvider(fetchImpl) {
   async function complete(resolveCred, request) {
     const cred = await resolveCred()
     const payload = await request.json()
+    const tp = toolPrompt(payload.tools || payload.functions, payload.tool_choice || payload.function_call)
     const at = await accessToken(cred, fetchImpl, request.signal)
-    const { response, model } = await chatStream({ cred, at, payload, fetchImpl, signal: request.signal })
+    const { response, model } = await chatStream({
+      cred, at, payload, fetchImpl, signal: request.signal,
+      nativeTools: false, extraSystem: tp,
+    })
     const id = "chatcmpl-" + hex(8)
     const created = Math.floor(Date.now() / 1000)
+    const state = { seq: 0, calls: false, finish: "stop" }
+    const src = withTools(toOpenAI(response, model, id), id, model, state)
     if (!payload.stream) {
-      let content = "", reasoning = "", finish = "stop"
-      for await (const chunk of toOpenAI(response, model, id)) {
-        const d = chunk.choices?.[0]?.delta || {}
+      let content = "", reasoning = ""
+      const calls = []
+      for await (const chunk of src) {
+        const c = chunk.choices && chunk.choices[0]
+        const d = (c && c.delta) || {}
         if (d.content) content += d.content
         if (d.reasoning_content) reasoning += d.reasoning_content
-        if (chunk.choices?.[0]?.finish_reason) finish = chunk.choices[0].finish_reason
+        if (d.tool_calls) for (const tc of d.tool_calls) calls.push(tc)
       }
       const msg = { role: "assistant", content }
       if (reasoning) msg.reasoning_content = reasoning
+      if (calls.length) {
+        msg.tool_calls = calls.map((c, i) => ({
+          id: c.id || "call_" + i, type: "function",
+          function: { name: c.function.name, arguments: c.function.arguments },
+        }))
+      }
+      const finish = calls.length ? "tool_calls" : (state.finish || "stop")
       return json({ id, object: "chat.completion", created, model, choices: [{ index: 0, message: msg, finish_reason: finish }] })
     }
     const stream = new ReadableStream({
@@ -157,8 +197,9 @@ export function createProvider(fetchImpl) {
         const send = (obj) => controller.enqueue(enc.encode("data: " + JSON.stringify(obj) + "\n\n"))
         try {
           send({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta: { role: "assistant" } }] })
-          for await (const chunk of toOpenAI(response, model, id)) send(chunk)
-          send({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })
+          for await (const chunk of src) send(chunk)
+          const finish = state.calls ? "tool_calls" : (state.finish || "stop")
+          send({ id, object: "chat.completion.chunk", created, model, choices: [{ index: 0, delta: {}, finish_reason: finish }] })
           controller.enqueue(enc.encode("data: [DONE]\n\n"))
         } catch (e) {
           send({ error: { message: e.message || "Trae 流式中断", type: "upstream_error" } })

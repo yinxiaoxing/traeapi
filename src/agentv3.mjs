@@ -41,7 +41,7 @@ const VARS_BASE = {
   sandbox_network_config: null, ralph_loop_context: null, is_scheduled_task: null,
 }
 
-function renderVariables({ uid, model, prompt, system }) {
+function renderVariables({ uid, model, prompt, system, nativeTools }) {
   const now = new Date(Date.now() + 8 * 3600e3)
   const y = now.getUTCFullYear()
   const m = String(now.getUTCMonth() + 1).padStart(2, "0")
@@ -86,12 +86,14 @@ export function splitMessages(messages) {
   return { prompt: blocks.join("\n\n"), system }
 }
 
-export async function chatStream({ cred, at, payload, fetchImpl, signal }) {
+export async function chatStream({ cred, at, payload, fetchImpl, signal, nativeTools, extraSystem }) {
   const model = String(payload.model || "glm-5.3-flash").replace(new RegExp("^" + ID + "/"), "")
   const convId = objectId()
   const sid = hex(12)
   const inputId = hex(12)
-  const { prompt, system } = splitMessages(payload.messages)
+  let { prompt, system } = splitMessages(payload.messages)
+  system = [system, extraSystem].filter(Boolean).join("\n\n")
+  const useNative = !!nativeTools
   const query = JSON.stringify([{ type: "text", data: { content: prompt } }])
   const rawRules = system ? [{ file_path: "SYSTEM_INSTRUCTIONS.md", content: system, rule_type: "always_apply" }] : []
   const body = {
@@ -110,9 +112,9 @@ export async function chatStream({ cred, at, payload, fetchImpl, signal }) {
       query,
     },
     history_id_list: [],
-    available_tool_list: TOOLS,
+    available_tool_list: useNative ? TOOLS : [],
     mcp_tool_list: [], mcp_tool_name: {},
-    render_context: { variables: renderVariables({ uid: cred.uid, model, prompt, system }), references: {} },
+    render_context: { variables: renderVariables({ uid: cred.uid, model, prompt, system, nativeTools: useNative }), references: {} },
     skill_list: [], raw_rules: rawRules, mcp_folder_base_path: "",
     extra: { auth_token: at, user_scope: "marscode" },
     extra_config: {
