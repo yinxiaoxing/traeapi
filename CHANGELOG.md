@@ -2,6 +2,20 @@
 
 格式：每次发布在**顶部**新增一节，写明版本号、日期、变更内容；发版时必须同时提升 `package.json` 的 `version`。
 
+## 0.1.28 — 2026-12-28
+
+### 1. 积分卡片改为「数据驱动」，不再依赖任何面板改动
+- 实测确认：脚本插件的 `usage` 会被 magpie host 归一化成固定结构，返回里只剩 `available / availableView / balanceView / quotaSources / resets / signIn / subscription / unit / user / warnings / windows`；`credits`、`wallets` 一律被丢弃（`credits n: 0 / wallets n: 0`）。0.1.27 恢复 `wallets` 的做法对脚本插件无效，卡片仍退化。
+- 现在只用 host 认可的通道承载账号卡数据：
+  - `balance` → 归一化成 `available`（0.1.27 缺这一项时 `available: null`）。
+  - `windows[]` → 归一化成 `quotaSources[]` 与 `windows[]`；单窗口且不带 `remainingPercent / resetsAt` 时面板会渲染原生 `button.uq-pool-main`。
+  - 到期字段必须用 **`runsOutAt` / `runsOut` / `outlasts`**：host 会把它们映射成 canonical 的 `expiresAt` / `expiresAmount`；直接写 `expiresAt` / `expiresAmount` 会被丢弃（实测为 `null`）。
+- 结果（真实账号实测）：卡片为可点的 `button.uq-pool-main`，左侧「剩 2481.71 积分」+ 按剩余比例着色的绿/橙/红进度条，右侧「7天 781.71」徽标；点开是面板原生 `credit-expiry` 明细（「总积分 2,481.71积分 / 即将过期 781.71 / 按天到期」），与官方 `trae` provider 的卡片 DOM 完全同构。
+### 2. 修「详情读取超时」
+- `account.mjs` 顶部改为静态 `import fs from "node:fs"`；去掉 `ckDayRead` / `ckDayWrite` 里的动态 `await import("node:fs")`。magpie host 对运行时动态 import 不返回，会把 usage 调用挂死，面板表现为「详情读取超时」。
+### 3. panel-ext 退役
+- 卡片已完全由 usage 数据驱动，不再需要 `panel-ext.js` 注入 `accountFeatures`。仓库保留该目录仅作历史记录，**不要**再往 `/app/ui` 或 `index.html` 里塞任何东西。
+
 ## 0.1.27 — 2026-12-28
 
 ### 1. 修「有效期不显示」：auth 契约改成面板认的 access/refresh/expires

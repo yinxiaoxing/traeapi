@@ -1,6 +1,7 @@
 // Trae 账号信息：每日签到 + 余额/积分到期明细（对齐官方插件的 usage 结构）
 
 import { accessToken } from "./token.mjs"
+import fs from "node:fs"
 
 const PAY = "https://api.trae.cn/trae/api/v1/pay/ide_user_pay_status"
 const ENT = "https://api.trae.cn/trae/api/v2/pay/ide_user_ent_usage"
@@ -30,7 +31,6 @@ function ckDayFile(key) {
 }
 async function ckDayRead(key) {
   try {
-    const fs = await import("node:fs")
     const p = ckDayFile(key)
     if (!fs.existsSync(p)) return null
     const o = JSON.parse(fs.readFileSync(p, "utf8"))
@@ -40,7 +40,6 @@ async function ckDayRead(key) {
 }
 async function ckDayWrite(key, result) {
   try {
-    const fs = await import("node:fs")
     fs.mkdirSync(CK_DAY_DIR, { recursive: true })
     fs.writeFileSync(ckDayFile(key), JSON.stringify({ day: todayUTC8(), result }))
   } catch {}
@@ -318,9 +317,31 @@ export async function accountUsage(cred, fetchImpl, signal) {
       .filter((c) => c.remain > 0 && c.expireAt > now && c.expireAt <= now + 7 * 86400000)
       .reduce((s, c) => s + c.remain, 0),
   )
-  // 与官方 Trae 插件一致：账号卡不带 windows，额度/到期全部由 credits[] 驱动。
-  // 带 windows 会让账号卡多出「积分池 / 7天内到期」两行，占位明显大于官方。
+  // 脚本插件的 usage 会被 host 归一化成固定结构（只保留 windows / available / unit /
+  // subscription / signIn），credits / quotaSources / wallets 一律丢弃；账号卡能用的通道只有 windows。
+  // 单个 window（且不带 remainingPercent / resetsAt）左侧才会显示「总积分 X」，
+  // expiresAt + expiresAmount 负责右侧的「N 天内即将过期」与绿/橙/红进度条。
+  const nearestExpire = credits
+    .filter((c) => c.remain > 0 && c.expireAt > now)
+    .sort((a, b) => a.expireAt - b.expireAt)[0]
   const windows = []
+  if (quota > 0) {
+    const w = {
+      label: "积分",
+      name: "积分",
+      unit: "积分",
+      remaining: available,
+      limit: quota,
+      used: usedTotal,
+      amount: usedTotal,
+    }
+    if (nearestExpire) w.runsOutAt = nearestExpire.expireAt
+    if (sevenDay > 0) {
+      w.runsOut = sevenDay
+      w.outlasts = round2(Math.max(0, available - sevenDay))
+    }
+    windows.push(w)
+  }
 
   // 官方 trae 的 usage 还带 quotaSources / wallets / subscription，账号卡上的
   // 「积分池 xx 积分」「SOLO并发」「13 天后」等小标签都来自这里。
@@ -374,32 +395,25 @@ export async function accountUsage(cred, fetchImpl, signal) {
     status: plan,
   }
 
+  // 与官方 Trae 插件 usage 完全同构（键集合一致，且绝不出现 windows）：
+  // 一旦返回 windows（哪怕是空数组），host 会把它归一化成 availableView/balanceView/
+  // warnings/windows 这套瘦身结构，credits/quotaSources/wallets 全部被丢弃，
+  // 账号卡就退化成「不可点的纯文字 + 一个总积分」。
   const out = {
+    available,
+    credits,
     plan,
+    provider: "traeapi",
+    quotaSources,
+    subscription,
     unit: "积分",
     balance: available,
-    until: subscription.expireAt,
-    renew: plan,
-    signIn: ci ? (ci.claimed ? "done" : "kept") : "",
-    windows,
-    // 原始积分包明细：面板「即将过期」统计与积分到期排序直接读取 credits
-    credits,
-    // 与官方 trae 同构的额度来源结构
-    quotaSources,
-    // 面板账号卡的富卡片（uq-pool-main / 进度条 / 明细弹层）靠 wallets 里的
-    // 最大 total 钱包决定形态；删掉会退化成不可点的纯文字，勿删。
     wallets,
-    subscription,
-    // 额外信息（部分版本会透传）
-    provider: "traeapi",
-    available,
-    expiresAt: nextExpire ? nextExpire.expireAt : null,
-    expiringSoon: sevenDay,
-    checkedIn: ci ? !!ci.claimed : null,
+    windows,
   }
+  if (ci) out.signIn = ci.claimed ? "done" : "kept"
   // 现场取证：面板拉 usage 时落一份快照，便于核对卡片拿到的字段
   try {
-    const fs = await import("node:fs")
     fs.writeFileSync("/data/traeapi-debug-usage.json", JSON.stringify({ at: Date.now(), uid: cred.uid || "", out }))
   } catch {}
   return out
