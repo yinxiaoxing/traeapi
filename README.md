@@ -52,21 +52,34 @@ https://github.com/yinxiaoxing/traeapi
 > 每个账号是独立会话。请不要让两个程序（例如本插件和 TraeWork2API）共用同一个 refreshToken ——
 > Trae 每次换票都会轮换 refreshToken，共用必然导致其中一个报 `20101`。
 
-## 面板 UI 增强（panel-ext）
+## 面板闸门（脚本插件必须的一次性设置）
 
-插件只提供数据，下面三项是**面板前端**行为，随镜像升级容易丢。`panel-ext/` 用独立脚本补回来，不依赖 minified chunk 哈希：
+账号卡要渲染成「可点按钮 + 总积分明细 + 7 天内到期」，面板需要两个 provider 能力为 true：
 
-| 功能 | 说明 |
-| --- | --- |
-| 总积分卡片可点击 | 点分组行「可用合计」弹浮层：组内每个账号的可用、7 天内到期积分、逐条积分到期时间 |
-| 即将过期合计 | 分组行补 `即将过期 xxx`；该组账号行没渲染（`本页 0 个`）也会主动查一次 usage 补上 |
-| 分组排序 | 工具栏「分组与排序」旁下拉：默认 / 积分 ↓ / 即将过期 ↓，选择记在 localStorage |
+| 闸门 | 面板函数 | 用途 |
+| --- | --- | --- |
+| `credit_detail` | `ln(provider)` | 允许积分明细弹层 |
+| `credit_expiry` | `At(provider)` | 允许按到期时间分组（决定卡片是否可点、是否显示 N 天徽标） |
+
+这两个值由 host 下发的 `accountFeatures` 决定。**script-plugin 无法声明**（0.1.28/0.1.29 实测：
+`package.json` 的 `magpie.providers[].capabilities` 与 provider 对象里的 `capabilities`
+都被忽略，`accountFeatures` 恒为 `credit_detail:false / credit_expiry:false`）。
+所以只能用 `tools/panel_gate.py` 在这两个布尔函数上加一个**只对 `traeapi*` 生效**的兜底。
 
 ```bash
-sh panel-ext/apply.sh      # 容器名默认 agent2api，可用 CT=xxx 覆盖
+docker cp agent2api:/app/ui/islands/chunks/accounts-domain-CZ40-QL1.js /tmp/d.js
+python3 tools/panel_gate.py /tmp/d.js
+docker cp /tmp/d.js agent2api:/app/ui/islands/chunks/accounts-domain-CZ40-QL1.js
+docker restart agent2api
 ```
 
-面板镜像升级（容器重建）后重跑一次即可。详见 [panel-ext/README.md](./panel-ext/README.md)。
+- 幂等；首次运行会在同目录留一份 `*.orig` 原文件。
+- `/app/ui` 不是 bind mount，**容器重建/换镜像后需要重跑一次**。
+- 只对 provider id 以 `traeapi` 开头的账号生效，其它 provider 逻辑完全不变。
+- 回滚：`docker cp <备份> agent2api:/app/ui/islands/chunks/accounts-domain-CZ40-QL1.js && docker restart agent2api`。
+
+不应用闸门时：卡片仍会显示「剩 X 积分 / 分窗口额度 / 额度详情」，但不会是可点的
+`button.uq-pool-main`，也没有右侧「7天 xxx」徽标。
 
 ## 更新流程（重要）
 

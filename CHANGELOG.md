@@ -2,6 +2,36 @@
 
 格式：每次发布在**顶部**新增一节，写明版本号、日期、变更内容；发版时必须同时提升 `package.json` 的 `version`。
 
+## 0.1.29 — 2026-12-28
+
+### 结论：`credit_detail` / `credit_expiry` 脚本插件声明不了
+两次实测都失败，`accountFeatures` 保持 `credit_detail:false / credit_expiry:false`：
+
+1. `package.json` → `magpie.providers: [{ id, label, order, capabilities: { credit_detail:true, credit_expiry:true, … } }]`
+2. `createProvider()` 返回的 provider 对象里加 `capabilities: { … }`
+
+host 对 script-plugin 只下发固定默认能力（`usage:true`，其余 false），`credits/wallets/plans` 也会被归一化丢弃。
+所以「可点按钮 + 总积分明细 + 7 天徽标」必须同时满足：
+- 插件侧：`balance` + 单 `windows[]`（`runsOutAt/runsOut/outlasts`），0.1.28 已完成；
+- 面板侧：两个布尔闸门为 true。
+
+### 新增 `tools/panel_gate.py`
+幂等地给 `accounts-domain` chunk 的两个闸门加「只对 `traeapi*` 生效」的兜底：
+
+```bash
+docker cp agent2api:/app/ui/islands/chunks/accounts-domain-CZ40-QL1.js /tmp/d.js
+python3 tools/panel_gate.py /tmp/d.js
+docker cp /tmp/d.js agent2api:/app/ui/islands/chunks/accounts-domain-CZ40-QL1.js
+docker restart agent2api
+```
+
+- 只影响 provider id 以 `traeapi` 开头的账号，其它 provider 逻辑不变；
+- 首次运行留 `*.orig`，一条 `docker cp` 即可回滚；
+- `/app/ui` 不是 bind mount，**容器重建后需重跑**。
+
+### 其它
+`src/account.mjs` 与 0.1.28 完全一致（本版只补工具与文档）。
+
 ## 0.1.28 — 2026-12-28
 
 ### 1. 积分卡片改为「数据驱动」，不再依赖任何面板改动
